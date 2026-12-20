@@ -8,15 +8,42 @@ import { gzipSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
-const names = [
-  'start', 'scan', 'registerComponent', 'registerHook', 'registerChainableHook',
-  'signal', 'computed', 'useEffect', 'useChildren', 'useEvents', 'useClasses',
-  'useAttributes', 'useStyles', 'useText', 'with', 'getConfig'
-].sort()
+import { contract, checkCoverage } from './api-contract.js'
+import { behaviors } from '../contracts/behaviors.js'
+
+const names = Object.keys(contract).sort()
+checkCoverage(contract, behaviors)
+
+async function checkBehaviors(api, window, label) {
+  const { document } = window
+  const errors = []
+  const original = console.error
+  const onError = event => errors.push(event.error ?? event.message)
+  window.addEventListener('error', onError)
+  console.error = (...args) => errors.push(args)
+  try {
+    for (const [name, check] of Object.entries(behaviors)) {
+      const el = document.createElement('div')
+      document.body.append(el)
+      try {
+        await check(api, el)
+        assert.deepEqual(errors, [])
+      } catch (cause) {
+        throw new Error(`${label} contract failed for ${name}`, { cause })
+      } finally {
+        el.remove()
+      }
+    }
+    console.log(`${label}: ${names.length} behavioral contracts passed`)
+  } finally {
+    console.error = original
+    window.removeEventListener('error', onError)
+  }
+}
 
 function checkAPI(api) {
   assert.deepEqual(Object.keys(api).sort(), names)
-  for (const name of names) assert.equal(typeof api[name], 'function', name)
+  for (const name of names) assert.equal(typeof api[name], contract[name].type, name)
 }
 
 function checkModule({ default: api, ...named }) {
@@ -57,9 +84,21 @@ try {
   // Resolve from an isolated consumer so missing package files fail the test.
   const consumer = join(temp, 'consumer.mjs')
   writeFileSync(consumer, "export * from 'hooktml'; export { default } from 'hooktml'")
-  checkModule(await import(pathToFileURL(consumer)))
+  const node = await import(pathToFileURL(consumer))
+  checkModule(node)
 
-  const dom = new JSDOM('<button use-count></button><code use-copy-to-clipboard="secret-text"></code>', {
+  // Import first without a DOM. Install only the globals needed for the Node runtime.
+  const nodeDom = new JSDOM()
+  const globals = ['window', 'document', 'Node', 'HTMLElement', 'HTMLStyleElement', 'MutationObserver']
+  try {
+    for (const key of globals) globalThis[key] = nodeDom.window[key]
+    await checkBehaviors(node, nodeDom.window, 'Node')
+  } finally {
+    for (const key of globals) delete globalThis[key]
+    nodeDom.window.close()
+  }
+
+  const dom = new JSDOM('', {
     runScripts: 'outside-only'
   })
   const { window } = dom
@@ -69,6 +108,7 @@ try {
   window.eval(bundle)
   checkAPI(window.HookTML)
   assert.equal(window.HookTML.signal(42).value, 42)
+  await checkBehaviors(window.HookTML, window, 'Global')
 
   // Bundle the actual published snippets through the browser export condition.
   writeFileSync(join(temp, 'counter.js'), example('README.md', 'registerHook(useCount)'))
@@ -82,6 +122,8 @@ try {
   })
   window.eval(browser.outputFiles[0].text)
   checkModule(window.consumer)
+  await checkBehaviors(window.consumer, window, 'Browser')
+  window.document.body.innerHTML = '<button use-count></button><code use-copy-to-clipboard="secret-text"></code>'
   const writes = []
   window.navigator.clipboard = { writeText: text => writes.push(text) }
   const runtime = window.consumer.start()

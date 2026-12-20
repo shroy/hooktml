@@ -47,7 +47,9 @@
   "scripts": {
     "build": "esbuild index.global.js --bundle --format=iife --outfile=dist/hooktml.min.js --minify",
     "build:dev": "esbuild index.global.js --bundle --format=iife --outfile=dist/hooktml.js",
-    "verify": "vitest run && npm run build && node scripts/verify-package.js",
+    "api:docs": "node scripts/public-api.js --write",
+    "api:diff": "node scripts/public-api.js --diff",
+    "verify": "node scripts/public-api.js --check && vitest run && npm run build && node scripts/verify-package.js",
     "test": "vitest",
     "test:watch": "vitest watch",
     "test:ui": "vitest --ui",

@@ -1,0 +1,18 @@
+{
+  "start": { "type": "function", "category": "Runtime", "signature": "(options?)" },
+  "scan": { "type": "function", "category": "Runtime", "signature": "()" },
+  "getConfig": { "type": "function", "category": "Runtime", "signature": "()" },
+  "registerComponent": { "type": "function", "category": "Registration", "signature": "(component)" },
+  "registerHook": { "type": "function", "category": "Registration", "signature": "(hook)" },
+  "registerChainableHook": { "type": "function", "category": "Registration", "signature": "(hook)" },
+  "signal": { "type": "function", "category": "Reactivity", "signature": "(initialValue)" },
+  "computed": { "type": "function", "category": "Reactivity", "signature": "(compute)" },
+  "useEffect": { "type": "function", "category": "Reactivity", "signature": "(setup, dependencies)" },
+  "useChildren": { "type": "function", "category": "DOM", "signature": "(element, prefix, config?)" },
+  "useEvents": { "type": "function", "category": "DOM", "signature": "(targets, events, dependencies?)" },
+  "useClasses": { "type": "function", "category": "DOM", "signature": "(elements, classes, dependencies?)" },
+  "useAttributes": { "type": "function", "category": "DOM", "signature": "(elements, attributes, dependencies?)" },
+  "useStyles": { "type": "function", "category": "DOM", "signature": "(elements, styles, dependencies?)" },
+  "useText": { "type": "function", "category": "DOM", "signature": "(element, text, dependencies?)" },
+  "with": { "type": "function", "category": "Chaining", "signature": "(element)" }
+}
