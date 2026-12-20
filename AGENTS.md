@@ -6,7 +6,7 @@ HookTML is a JavaScript library for adding interactive behavior to HTML without 
 
 - **HTML is the source of truth.** You never generate markup from JS. You enhance existing HTML with behaviors.
 - **Hooks are the primary abstraction.** Default to hooks — keep them generalized and reusable. Only reach for a component when you need coordinated behavior across multiple elements or are grouping several hooks. This is the opposite of React, where components come first.
-- **Hooks and components initialize once per element — but the system IS reactive.** The function itself never re-runs (no re-renders), but reactivity comes from two sources: (1) signals + effects for state-driven updates, and (2) a MutationObserver that automatically initializes new elements, re-runs hooks when attributes change, and triggers cleanup when elements are removed.
+- **Components and hooks attach to existing elements.** Signals update effects without rerendering. The observer discovers inserted elements and runs teardown on removal. Return a disposer from hooks that attach listeners. In 0.7.0, a hook returning nothing can run again during startup or a rescan.
 - **Signals update the DOM directly** via effects — there is no diffing or reconciliation.
 
 ## Critical Differences from React
@@ -15,10 +15,10 @@ HookTML is a JavaScript library for adding interactive behavior to HTML without 
 |-------|---------|
 | JSX generates DOM | HTML already exists; JS enhances it |
 | `useState` triggers re-render | `signal()` triggers subscribed effects only |
-| Hooks run every render | Hooks run once at initialization |
+| Hooks run every render | Hooks attach during initialization |
 | Components are functions that return JSX | Components are functions that receive `(el, props)` and mutate the DOM |
 | Children via JSX nesting | Children via prefixed attributes (`dialog-close`, `tabs-panel`) |
-| `useEffect` cleanup on every dep change | `useEffect` runs when signal deps change; cleanup on element removal |
+| `useEffect` cleanup on every dep change | `useEffect` runs when signal deps change. Cleanup runs before reruns and at teardown |
 
 ## How Components Bind
 
@@ -87,7 +87,7 @@ Signals are NOT component-scoped. They are standalone reactive primitives that c
 
 ## Utility Hooks
 
-All utility hooks accept a single element OR an array of elements:
+`useClasses`, `useAttributes`, `useStyles` and `useEvents` accept arrays. `useText` and `useChildren` each require one HTMLElement.
 
 ```js
 useText(el, () => `Count: ${count.value}`, [count]);
@@ -98,7 +98,7 @@ useEvents(el, { click: handler });
 useChildren(el, "prefix");
 ```
 
-When passed an array, value functions receive `(element, index)`.
+When passed an array, value functions receive `(element, index)`. Event handlers receive `(event, index)`. Return the disposer from `useEvents` or call it in your teardown.
 
 ## Chainable API
 
@@ -131,7 +131,7 @@ start();
 
 4. **Querying children with selectors.** Use `props.children` (in components) or `useChildren(el, prefix)` (in hooks). Children are identified by prefixed attributes, not CSS selectors.
 
-5. **Treating cleanup like React's useEffect cleanup.** Cleanup runs once when the element is removed from the DOM, not on every effect re-run.
+5. **Confusing effect and hook lifetimes.** An effect’s cleanup runs before the next effect setup and at teardown. A hook or component’s returned cleanup runs at teardown.
 
 6. **Forgetting to register.** Components and hooks must be registered before `start()` is called (or before the element appears in the DOM if using the mutation observer).
 
@@ -150,3 +150,10 @@ hooktml/
 ## Public Exports
 
 `start`, `scan`, `registerComponent`, `registerHook`, `registerChainableHook`, `signal`, `computed`, `useEffect`, `useChildren`, `useEvents`, `useClasses`, `useAttributes`, `useStyles`, `useText`, `with`, `getConfig`
+
+## Maintaining HookTML
+
+- Keep the diff focused. Cite an existing contract or a reproducible case for each behavior change. Add a failing regression test first and keep assertions outside runtime callbacks.
+- Update the README, examples and affected skills together. Verify examples against the packaged API.
+- Use Node from `.nvmrc`, run `yarn install --frozen-lockfile` and `yarn verify`, and report results. Keep runtime dependencies at zero and the minified global at or below 8.5 KiB gzip.
+- Get explicit maintainer approval before changing public APIs or lifecycle semantics, adding dependencies or abstractions, raising budgets, weakening checks or releasing. Leave merges to the maintainer. A version bump on main can publish to npm.

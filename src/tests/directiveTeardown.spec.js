@@ -1,3 +1,4 @@
+import { expectLoggedError } from './setup.js'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { registerHook, clearHookRegistry } from '../core/hookRegistry.js'
 import { scanDirectives } from '../core/scanDirectives.js'
@@ -5,25 +6,14 @@ import { initConfig } from '../core/config.js'
 import { lifecycleManager } from '../core/initialization.js'
 
 describe('Directive Hook Teardown', () => {
-  let mockConsole
-  
   beforeEach(() => {
     // Initialize config with debug mode
     initConfig({ debug: true })
     
     // Mock console methods but allow them to pass through to console.info
-    mockConsole = {
-      log: vi.spyOn(console, 'log').mockImplementation((...args) => {
-        console.info(...args)
-      }),
-      warn: vi.spyOn(console, 'warn').mockImplementation((...args) => {
-        console.info('WARN:', ...args)
-      }),
-      error: vi.spyOn(console, 'error').mockImplementation((...args) => {
-        console.info('ERROR:', ...args)
-      })
-    }
-    
+    vi.spyOn(console, 'log').mockImplementation((...args) => console.info(...args))
+    vi.spyOn(console, 'warn').mockImplementation((...args) => console.info('WARN:', ...args))
+
     // Reset document body
     document.body.innerHTML = ''
     
@@ -237,9 +227,6 @@ describe('Directive Hook Teardown', () => {
     }).not.toThrow()
     
     // Verify error was logged
-    expect(mockConsole.error).toHaveBeenCalledWith(
-      expect.stringContaining('Error in directive teardown:'),
-      expect.any(Error)
-    )
+    expectLoggedError('Error in directive teardown:', new Error('Teardown error'))
   })
 }) 

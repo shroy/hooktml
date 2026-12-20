@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useClasses } from '../hooks/useClasses.js'
 import { signal } from '../core/signal.js'
 import { withHookContext } from '../core/hookContext.js'
-import * as hookContext from '../core/hookContext.js'
 import { logger } from '../utils/logger.js'
 
 describe('useClasses', () => {
@@ -114,77 +113,39 @@ describe('useClasses', () => {
   })
 
   it('should reactively update classes when signal values change', () => {
-    // Spy on the effect execution to see what's happening
-    const executeEffectSpy = vi.spyOn(hookContext, 'useEffect')
-
-    // Create signals for class conditions
     const isActive = signal(true)
     const isHidden = signal(false)
-
-    // We need to use withHookContext for useEffect to work
     withHookContext(element, () => {
-      // Apply classes using signals
-      useClasses(element, {
-        active: isActive,
-        hidden: isHidden,
-        static: true // Regular boolean
-      })
-
-      // Verify initial state
-      expect(element.classList.contains('active')).toBe(true)
-      expect(element.classList.contains('hidden')).toBe(false)
-      expect(element.classList.contains('static')).toBe(true)
-
-      // Need to manually change signal values and manually trigger signal subscriptions
-      // by running the effect callback rather than relying on timers
-      isActive.value = false
-      isHidden.value = true
-
-      // Extract and call the effect callback from the second call to useEffect (which should be our subscription)
-      const effectCall = executeEffectSpy.mock.calls[0]
-      const effectFn = effectCall[0]
-      effectFn()
-
-      // Verify classes were updated correctly
-      expect(element.classList.contains('active')).toBe(false)
-      expect(element.classList.contains('hidden')).toBe(true)
-      expect(element.classList.contains('static')).toBe(true) // Unchanged
+      useClasses(element, { active: isActive, hidden: isHidden, static: true })
     })
+
+    expect(element.classList.contains('active')).toBe(true)
+    expect(element.classList.contains('hidden')).toBe(false)
+    expect(element.classList.contains('static')).toBe(true)
+
+    isActive.value = false
+    isHidden.value = true
+
+    expect(element.classList.contains('active')).toBe(false)
+    expect(element.classList.contains('hidden')).toBe(true)
+    expect(element.classList.contains('static')).toBe(true)
   })
 
   it('should handle a mix of signal and boolean conditions', () => {
-    // Spy on the effect execution 
-    const executeEffectSpy = vi.spyOn(hookContext, 'useEffect')
-
-    // Create a signal for one class
     const isActive = signal(false)
-
     withHookContext(element, () => {
-      // Apply classes with mix of signal and direct boolean
-      useClasses(element, {
-        active: isActive,  // Signal - initially false
-        selected: true,    // Direct boolean
-        highlighted: false // Direct boolean
-      })
-
-      // Verify initial state
-      expect(element.classList.contains('active')).toBe(false)
-      expect(element.classList.contains('selected')).toBe(true)
-      expect(element.classList.contains('highlighted')).toBe(false)
-
-      // Change signal value
-      isActive.value = true
-
-      // Extract and call the effect callback
-      const effectCall = executeEffectSpy.mock.calls[0]
-      const effectFn = effectCall[0]
-      effectFn()
-
-      // Verify only the signal-bound class changed
-      expect(element.classList.contains('active')).toBe(true)
-      expect(element.classList.contains('selected')).toBe(true)
-      expect(element.classList.contains('highlighted')).toBe(false)
+      useClasses(element, { active: isActive, selected: true, highlighted: false })
     })
+
+    expect(element.classList.contains('active')).toBe(false)
+    expect(element.classList.contains('selected')).toBe(true)
+    expect(element.classList.contains('highlighted')).toBe(false)
+
+    isActive.value = true
+
+    expect(element.classList.contains('active')).toBe(true)
+    expect(element.classList.contains('selected')).toBe(true)
+    expect(element.classList.contains('highlighted')).toBe(false)
   })
 
   describe('Array Support', () => {
@@ -233,25 +194,20 @@ describe('useClasses', () => {
           disabled: isGloballyDisabled,
           visible: true
         })
+      })
 
-        elements.forEach((el, index) => {
-          expect(el.classList.contains('active')).toBe(index === 1)
-          expect(el.classList.contains('disabled')).toBe(false)
-          expect(el.classList.contains('visible')).toBe(true)
-        })
+      elements.forEach((el, index) => {
+        expect(el.classList.contains('active')).toBe(index === 1)
+        expect(el.classList.contains('disabled')).toBe(false)
+        expect(el.classList.contains('visible')).toBe(true)
+      })
 
-        isGloballyDisabled.value = true
+      isGloballyDisabled.value = true
 
-        const executeEffectSpy = vi.spyOn(hookContext, 'useEffect')
-        const effectCall = executeEffectSpy.mock.calls[0]
-        const effectFn = effectCall[0]
-        effectFn()
-
-        elements.forEach((el, index) => {
-          expect(el.classList.contains('active')).toBe(index === 1)
-          expect(el.classList.contains('disabled')).toBe(true)
-          expect(el.classList.contains('visible')).toBe(true)
-        })
+      elements.forEach((el, index) => {
+        expect(el.classList.contains('active')).toBe(index === 1)
+        expect(el.classList.contains('disabled')).toBe(true)
+        expect(el.classList.contains('visible')).toBe(true)
       })
     })
 
@@ -312,24 +268,19 @@ describe('useClasses', () => {
         useClasses(elements, {
           selected: (el) => selectedId.value === el.dataset.id,
           static: true
-        })
+        }, [selectedId])
+      })
 
-        elements.forEach((el, index) => {
-          expect(el.classList.contains('selected')).toBe(index === 1)
-          expect(el.classList.contains('static')).toBe(true)
-        })
+      elements.forEach((el, index) => {
+        expect(el.classList.contains('selected')).toBe(index === 1)
+        expect(el.classList.contains('static')).toBe(true)
+      })
 
-        selectedId.value = '2'
+      selectedId.value = '2'
 
-        const executeEffectSpy = vi.spyOn(hookContext, 'useEffect')
-        const effectCall = executeEffectSpy.mock.calls[0]
-        const effectFn = effectCall[0]
-        effectFn()
-
-        elements.forEach((el, index) => {
-          expect(el.classList.contains('selected')).toBe(index === 2)
-          expect(el.classList.contains('static')).toBe(true)
-        })
+      elements.forEach((el, index) => {
+        expect(el.classList.contains('selected')).toBe(index === 2)
+        expect(el.classList.contains('static')).toBe(true)
       })
     })
 

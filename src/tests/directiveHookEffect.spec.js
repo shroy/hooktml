@@ -17,8 +17,7 @@ describe('Directive Hook useEffect Integration', () => {
     // Mock console methods
     mockConsole = {
       log: vi.spyOn(console, 'log').mockImplementation(() => {}),
-      warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
-      error: vi.spyOn(console, 'error').mockImplementation(() => {})
+      warn: vi.spyOn(console, 'warn').mockImplementation(() => {})
     }
     
     // Reset document body

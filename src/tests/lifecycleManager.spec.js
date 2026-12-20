@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { expectLoggedError } from './setup.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { LifecycleManager } from '../core/lifecycleManager.js'
 
@@ -202,6 +203,7 @@ describe('LifecycleManager', () => {
       const result = manager.executeComponentTeardown(element)
       expect(result.success).toBe(false)
       expect(result.error).toBe(error)
+      expectLoggedError('Error in component teardown:', error)
       expect(teardown).toHaveBeenCalledTimes(1)
     })
 
@@ -236,6 +238,7 @@ describe('LifecycleManager', () => {
       expect(results[0].error).toBeUndefined()
       expect(results[1].success).toBe(false)
       expect(results[1].error).toBe(error)
+      expectLoggedError('Error in directive teardown:', error)
       expect(teardown1).toHaveBeenCalledTimes(1)
       expect(teardown2).toHaveBeenCalledTimes(1)
     })
@@ -277,10 +280,12 @@ describe('LifecycleManager', () => {
       const results = manager.executeTeardowns(element)
       expect(results.component.success).toBe(false)
       expect(results.component.error).toBe(componentError)
+      expectLoggedError('Error in component teardown:', componentError)
       expect(results.directives).toHaveLength(2)
       expect(results.directives[0].success).toBe(true)
       expect(results.directives[1].success).toBe(false)
       expect(results.directives[1].error).toBe(directiveError)
+      expectLoggedError('Error in directive teardown:', directiveError)
       
       expect(componentTeardown).toHaveBeenCalledTimes(1)
       expect(directiveTeardown1).toHaveBeenCalledTimes(1)

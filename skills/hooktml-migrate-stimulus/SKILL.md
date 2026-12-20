@@ -65,9 +65,12 @@ export const useCounter = (el, props) => {
   const count = signal(props.value ?? 0)
 
   useText(output, () => `${count.value}`, [count])
-  useEvents(button, { click: () => count.value++ })
+  const dispose = useEvents(button, { click: () => count.value++ })
 
-  return () => count.destroy()
+  return () => {
+    dispose()
+    count.destroy()
+  }
 }
 
 registerHook(useCounter)

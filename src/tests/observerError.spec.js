@@ -26,7 +26,6 @@ describe('Observer Teardown Error Handling', () => {
     
     // Clear mocks
     vi.clearAllMocks()
-    vi.spyOn(console, 'error').mockImplementation(() => {})
     
     // Mock config to disable debug output
     vi.spyOn(configModule, 'getConfig').mockReturnValue({

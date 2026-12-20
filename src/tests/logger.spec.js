@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { expectLoggedError } from './setup.js'
 import { logger } from '../utils/logger.js'
 import * as configModule from '../core/config.js'
 
@@ -11,8 +12,7 @@ describe('logger', () => {
   const originalConsole = {
     log: console.log,
     info: console.info,
-    warn: console.warn,
-    error: console.error
+    warn: console.warn
   }
   
   // Mock getConfig
@@ -23,7 +23,6 @@ describe('logger', () => {
     console.log = vi.fn()
     console.info = vi.fn()
     console.warn = vi.fn()
-    console.error = vi.fn()
     
     // Mock the config
     vi.spyOn(configModule, 'getConfig').mockImplementation(mockGetConfig)
@@ -34,7 +33,6 @@ describe('logger', () => {
     console.log = originalConsole.log
     console.info = originalConsole.info
     console.warn = originalConsole.warn
-    console.error = originalConsole.error
     
     vi.restoreAllMocks()
   })
@@ -87,13 +85,13 @@ describe('logger', () => {
     it('always calls console.error with prefixed message when debug is true', () => {
       mockGetConfig.mockReturnValue({ debug: true })
       logger.error('test error', new Error('test'))
-      expect(console.error).toHaveBeenCalledWith('[HookTML] test error', new Error('test'))
+      expectLoggedError('test error', new Error('test'))
     })
     
     it('always calls console.error with prefixed message when debug is false', () => {
       mockGetConfig.mockReturnValue({ debug: false })
       logger.error('test error', new Error('test'))
-      expect(console.error).toHaveBeenCalledWith('[HookTML] test error', new Error('test'))
+      expectLoggedError('test error', new Error('test'))
     })
   })
 }) 
