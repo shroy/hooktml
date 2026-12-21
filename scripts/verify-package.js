@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
+import { checkPacked } from './release-policy.mjs'
 import { contract, checkCoverage } from './api-contract.js'
 import { behaviors } from '../contracts/behaviors.js'
 
@@ -56,6 +57,34 @@ const temp = mkdtempSync(join(tmpdir(), 'hooktml-'))
 const pkg = join(temp, 'node_modules', 'hooktml')
 const read = file => readFileSync(join(pkg, file), 'utf8')
 
+// In PR CI, verify the actual bytes shipped for this tag, including generated dist files.
+// Never execute the downloaded package or its lifecycle scripts.
+function checkPublished(base, archive) {
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+  const versionAt = ref => JSON.parse(git('show', ref + ':package.json')).version
+  const version = versionAt(base)
+  assert.equal(archive.version, versionAt('HEAD'), 'Packed version differs from the commit')
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  const tag = git('rev-parse', '--verify', `refs/tags/v${version}^{commit}`)
+  const registry = '--registry=https://registry.npmjs.org'
+  const spec = `hooktml@${version}`
+  const metadata = JSON.parse(execFileSync('npm', ['view', spec, 'gitHead', 'dist.integrity', '--json', registry]))
+  assert.equal(metadata.gitHead, tag, 'npm gitHead does not match the release tag')
+  if (version !== archive.version) return // version-check validates the bump and changelog.
+  const baseline = join(temp, 'baseline')
+  mkdirSync(baseline)
+  const [published] = JSON.parse(execFileSync('npm', [
+    'pack', spec, '--ignore-scripts', '--json', '--pack-destination', baseline, registry
+  ]))
+  assert.ok(metadata['dist.integrity'] && published.integrity === metadata['dist.integrity'], 'npm integrity mismatch')
+  execFileSync('tar', ['-xzf', join(baseline, published.filename), '-C', baseline])
+  checkPacked(
+    { files: published.files, read: path => readFileSync(join(baseline, 'package', path)) },
+    { files: archive.files, read: path => readFileSync(join(pkg, path)) }
+  )
+  console.log(`Shipped runtime matches ${spec} at ${tag}. Documentation changes deferred.`)
+}
+
 function example(file, registration) {
   const blocks = [...read(file).matchAll(/```js\n([\s\S]*?)\n```/g)]
   const block = blocks.find(([, code]) => code.includes(registration))
@@ -70,6 +99,7 @@ try {
   mkdirSync(pkg, { recursive: true })
   execFileSync('tar', ['-xzf', join(temp, archive.filename), '-C', pkg, '--strip-components=1'])
 
+  if (process.env.HOOKTML_BASE_SHA) checkPublished(process.env.HOOKTML_BASE_SHA, archive)
   const manifest = JSON.parse(read('package.json'))
   for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
     assert.deepEqual(Object.keys(manifest[key] ?? {}), [], key)

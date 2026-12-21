@@ -163,3 +163,9 @@ hooktml/
 - Update the README, examples and affected skills together. Verify examples against the packaged API.
 - Use Node from `.nvmrc`, run `yarn install --frozen-lockfile` and `yarn verify`, and report results. Keep runtime dependencies at zero and the minified global at or below 8.5 KiB gzip.
 - Get explicit maintainer approval before changing public APIs or lifecycle semantics, adding dependencies or abstractions, raising budgets, weakening checks or releasing. Leave merges to the maintainer. A version bump on main can publish to npm.
+
+## Maintenance and releases
+
+- Run `node scripts/release-policy.mjs origin/main HEAD` on committed changes with an up-to-date base and release tags. CI checks the proposed merge tree and cumulative drift since the tagged release. Unknown paths fail closed.
+- Maintenance allows only the listed tests, verification files, exact verification commands and Markdown guidance. Documentation reaches npm in the next release. CI compares the packed runtime to npm and checks the release tag against npm’s recorded commit.
+- For an approved release, use a higher stable version and a new `## [x.y.z] - YYYY-MM-DD` changelog section with release notes. Never bump solely to satisfy CI. Review policy and workflow edits explicitly.
