@@ -37,8 +37,9 @@ const isElementNode = (node) => node.nodeType === Node.ELEMENT_NODE
  * Processes a mutation record
  * @param {MutableObserverState} state - Observer state
  * @param {MutationRecord} mutation - Mutation record to process
-   */
-const processMutation = (state, mutation) => {
+ * @param {Set<ChildrenWatcher>} triggeredWatchers - Watchers notified during this delivery
+ */
+const processMutation = (state, mutation, triggeredWatchers) => {
   // Handle removed nodes
   const removedNodes = mutation.removedNodes || []
   const removedElements = Array.from(removedNodes)
@@ -66,7 +67,7 @@ const processMutation = (state, mutation) => {
 
   // Collect all affected elements for children watchers
   const addedNodes = mutation.addedNodes || []
-  const addedElements = Array.from(addedNodes)
+  const affectedElements = Array.from(addedNodes)
     .filter(node => isHTMLElement(node) && isElementNode(node))
     .flatMap(node => {
       const element = /** @type {HTMLElement} */ (node)
@@ -75,10 +76,13 @@ const processMutation = (state, mutation) => {
       return [element, ...descendants]
     })
 
-  // Trigger children watchers for all affected elements
-  const affectedElements = [...removedElements, ...addedElements]
+  // Detached nodes no longer identify their former ancestors. Moves also
+  // produce an addition record for the destination in the same delivery.
+  if (removedElements.length && isHTMLElement(mutation.target)) {
+    affectedElements.push(mutation.target)
+  }
   if (isNonEmptyArray(affectedElements)) {
-    triggerChildrenWatchers(affectedElements)
+    triggerChildrenWatchers(affectedElements, triggeredWatchers)
   }
 
   // Refresh to handle added nodes and attribute changes
@@ -126,7 +130,8 @@ const createElementObserver = (root, delegate) => {
 
   const mutationObserver = new MutationObserver((mutations) => {
     if (state.started) {
-      mutations.forEach(mutation => processMutation(state, mutation))
+      const triggeredWatchers = new Set()
+      mutations.forEach(mutation => processMutation(state, mutation, triggeredWatchers))
     }
   })
 
@@ -332,10 +337,9 @@ export const registerChildrenWatcher = (element, prefix, callback) => {
 /**
  * Triggers children watchers for elements that may have changed
  * @param {HTMLElement[]} elements - Elements that may have changed
+ * @param {Set<ChildrenWatcher>} triggeredWatchers - Watchers notified during this delivery
  */
-const triggerChildrenWatchers = (elements) => {
-  const triggeredWatchers = new Set()
-
+const triggerChildrenWatchers = (elements, triggeredWatchers) => {
   elements.forEach(element => {
     childrenWatchers.forEach(watcher => {
       // Check if this element is a descendant of or is the watched element

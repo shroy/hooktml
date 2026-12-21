@@ -70,7 +70,7 @@ it.fails('disposes local and external listeners and subscriptions on removal', a
   expect(next).toHaveBeenCalledTimes(1)
 })
 
-it.fails('keeps child signals current after removal and reinsertion', async () => {
+it('keeps child signals current after removal and reinsertion', async () => {
   document.body.innerHTML = '<div><section><button demo-item></button></section></div>'
   const root = document.body.firstElementChild
   const parent = root.firstElementChild

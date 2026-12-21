@@ -66,7 +66,8 @@ export const useChildren = (element, prefix, config = {}) => {
 
     const all = element.getElementsByTagName('*')
 
-    for (let i = 0; i < all.length; i++) {
+    // The scan is read-only. Avoid repeatedly querying the live collection.
+    for (let i = 0, length = all.length; i < length; i++) {
       const el = all[i]
       if (!isHTMLElement(el)) continue
 
