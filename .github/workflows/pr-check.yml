@@ -1,41 +1,51 @@
-name: PR Version & Changelog Check
+name: PR checks
 
 on:
   pull_request:
     branches: [main]
 
 jobs:
-  version-check:
+  verify:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Summarize public API changes
+        run: node scripts/public-api.js --diff "${{ github.event.pull_request.base.sha }}"
+      - run: yarn install --frozen-lockfile
+      - run: yarn verify
+        env:
+          HOOKTML_BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
+  version-check:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Check version bump
+      - name: Check maintenance eligibility or release version and changelog
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          PR_VERSION=$(node -p "require('./package.json').version")
-          MAIN_VERSION=$(git show origin/main:package.json | node -p "JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).version")
-          echo "PR version: $PR_VERSION"
-          echo "main version: $MAIN_VERSION"
-          if [ "$PR_VERSION" = "$MAIN_VERSION" ]; then
-            echo "::error::package.json version ($PR_VERSION) has not been bumped from main"
-            exit 1
+          # Use the base policy once it exists. Bootstrap only on its introduction.
+          policy=scripts/release-policy.mjs
+          existing=$(git ls-tree --name-only "$BASE_SHA" -- "$policy")
+          if [[ -n "$existing" ]]; then
+            git show "$BASE_SHA:$policy" > "$RUNNER_TEMP/release-policy.mjs"
+            policy="$RUNNER_TEMP/release-policy.mjs"
           fi
-
-      - name: Check changelog entry
-        run: |
-          PR_VERSION=$(node -p "require('./package.json').version")
-          if ! grep -qE "^## \[$PR_VERSION\]" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md is missing a ## [$PR_VERSION] entry"
-            exit 1
-          fi
-          if git show origin/main:CHANGELOG.md | grep -qE "^## \[$PR_VERSION\]"; then
-            echo "::error::CHANGELOG.md ## [$PR_VERSION] entry already exists on main (not a new entry)"
-            exit 1
-          fi
-          echo "Found new changelog entry for version $PR_VERSION"
+          node "$policy" "$BASE_SHA" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

@@ -1,3 +1,4 @@
+import { createObserver } from '../core/observer.js'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useChildren } from '../hooks/useChildren.js'
 import { isArray, isSignal } from '../utils/type-guards.js'
@@ -314,37 +315,35 @@ describe('useChildren', () => {
       expect(isSignal(result.contents)).toBe(false)
     })
 
-    it('should update signals when DOM changes', () => {
-      // Setup
-      document.body.innerHTML = `
-        <div id="toggle-root" use-toggle>
-          <button toggle-button>Toggle 1</button>
-        </div>
-      `
+    it('updates child signals on insertion and stops watching after root removal', async () => {
+      document.body.innerHTML = '<div use-toggle><section><button toggle-button></button></section></div>'
+      const root = document.body.firstElementChild
+      const parent = root.firstElementChild
+      const first = parent.firstElementChild
+      const second = first.cloneNode()
+      const observer = createObserver()
+      observer.start()
+      try {
+        const { button, buttons } = useChildren(root, 'toggle', { signals: ['button'] })
+        expect(button.value).toBe(first)
+        expect(buttons.value).toEqual([first])
 
-      const root = document.getElementById('toggle-root')
-      if (!root) throw new Error('Test element not found')
+        parent.append(second)
+        await Promise.resolve()
+        expect(buttons.value).toEqual([first, second])
+        expect(buttons.value[1]).toBe(second)
 
-      const result = useChildren(root, 'toggle', { signals: ['button'] })
-
-      // Initial state
-      expect(isSignal(result.button)).toBe(true)
-      expect(isSignal(result.buttons)).toBe(true)
-
-      const buttonSignal = /** @type {Signal} */ (result.button)
-      const buttonsSignal = /** @type {Signals} */ (result.buttons)
-      expect(buttonSignal.value.textContent).toBe('Toggle 1')
-      expect(buttonsSignal.value.length).toBe(1)
-
-      // Add another button
-      const newButton = document.createElement('button')
-      newButton.setAttribute('toggle-button', '')
-      newButton.textContent = 'Toggle 2'
-      root.appendChild(newButton)
-
-      // Note: In a real environment, the observer would trigger the callback
-      expect(result.button).toHaveProperty('subscribe')
-      expect(result.buttons).toHaveProperty('subscribe')
+        root.remove()
+        await Promise.resolve()
+        document.body.append(root)
+        parent.append(first.cloneNode())
+        await Promise.resolve()
+        expect(buttons.value).toEqual([first, second])
+      } finally {
+        root.remove()
+        await Promise.resolve()
+        observer.stop()
+      }
     })
 
     it('should handle multiple reactive properties', () => {

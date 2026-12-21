@@ -1,14 +1,11 @@
+import { expectLoggedError } from './setup.js'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { lifecycleManager } from '../core/initialization.js'
 import * as configModule from '../core/config.js'
 
 describe('Teardown Error Handling', () => {
-  // Spy on console.error
-  let consoleErrorSpy
-  
   beforeEach(() => {
     vi.clearAllMocks()
-    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   
   it('should clean up element registrations even when teardown throws an error', () => {
@@ -34,6 +31,7 @@ describe('Teardown Error Handling', () => {
     
     // Execute teardown with error
     const result = lifecycleManager.executeTeardowns(element)
+    expectLoggedError('Error in component teardown:', new Error('Teardown error'))
     
     // Verify teardown was called
     expect(teardownFn).toHaveBeenCalled()
@@ -43,9 +41,6 @@ describe('Teardown Error Handling', () => {
     // Verify element was cleaned up despite the error
     expect(lifecycleManager.hasRegistration(element)).toBe(false)
     expect(lifecycleManager.isInitialized(element)).toBe(false)
-    
-    // The logger.error is called, but the actual logging is suppressed by the logger based on debug setting
-    expect(consoleErrorSpy).toHaveBeenCalledWith('[HookTML] Error in component teardown:', expect.any(Error))
   })
   
   it('should log errors when in debug mode', () => {
@@ -67,12 +62,7 @@ describe('Teardown Error Handling', () => {
     
     // Execute teardown with error
     lifecycleManager.executeTeardowns(element)
-    
-    // Verify error was logged in debug mode
-    expect(consoleErrorSpy).toHaveBeenCalledWith(
-      '[HookTML] Error in component teardown:',
-      expect.any(Error)
-    )
+    expectLoggedError('Error in component teardown:', new Error('Teardown error'))
   })
   
   it('should allow re-initialization after teardown failure', () => {
@@ -98,6 +88,7 @@ describe('Teardown Error Handling', () => {
     
     // Teardown with error
     lifecycleManager.executeTeardowns(element)
+    expectLoggedError('Error in component teardown:', new Error('Teardown error'))
     
     // Verify element was cleaned up
     expect(lifecycleManager.isInitialized(element)).toBe(false)

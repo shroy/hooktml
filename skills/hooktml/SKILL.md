@@ -12,7 +12,7 @@ HookTML is NOT React. It enhances existing HTML with behavior — no JSX, no vir
 
 1. **Hooks first, components second.** Default to writing hooks. Keep them generalized and reusable. Only create a component when you need very specific coordinated behavior across multiple elements, or when a component is essentially a group of hooks. This keeps HTML lean — unlike React, hooks are the primary unit of abstraction.
 2. **Never generate HTML from JS.** Components receive a DOM element (`el`) and attach behavior. They never return markup.
-3. **Components and hooks initialize once per element — but the system is fully reactive.** The component/hook function itself never re-runs (no re-renders), but signals + effects provide fine-grained reactivity, and a MutationObserver automatically initializes new elements, updates hooks when attributes change, and runs cleanup when elements are removed.
+3. **Components and hooks attach to existing elements.** Signals update effects without rerendering. The observer discovers inserted elements and runs teardown on removal. Return a disposer from hooks that attach listeners. In 0.7.0, a hook returning nothing can run again during startup or a rescan.
 4. **Use `signal()`, not `useState`.** Signals are standalone reactive primitives. Write with `.value =`, read with `.value`.
 5. **Children are attribute-based.** In a component named `Dialog`, child elements have attributes like `dialog-header`, `dialog-close`. Access them via `props.children.header`, `props.children.close`.
 6. **Hooks bind via `use-*` attributes.** `use-tooltip="text"` calls `useTooltip(el, { value: "text" })`. Additional props come from matching prefixed attributes (`tooltip-placement="top"` → `props.placement`).
@@ -28,9 +28,12 @@ export const Counter = (el, props) => {
   const count = signal(0);
 
   useText(display, () => `${count.value}`, [count]);
-  useEvents(increment, { click: () => count.value += 1 });
+  const dispose = useEvents(increment, { click: () => count.value += 1 });
 
-  return () => count.destroy();
+  return () => {
+    dispose();
+    count.destroy();
+  };
 };
 
 registerComponent(Counter);
@@ -48,7 +51,7 @@ registerComponent(Counter);
 import { useEvents, registerHook } from 'hooktml';
 
 export const useCopyToClipboard = (el, props) => {
-  useEvents(el, {
+  return useEvents(el, {
     click: () => navigator.clipboard.writeText(props.value || el.textContent)
   });
 };
@@ -76,7 +79,9 @@ export const useItemCounter = (el, props) => {
 
 Note: `useEffect` only works inside a hook/component context. It will warn and no-op if called at module scope.
 
-**Utility hooks (single or array of elements):**
+**Utility hooks**
+
+Use a single HTMLElement for `useText` and `useChildren`. The other four utilities below also accept arrays.
 ```js
 useClasses(buttons, { active: (btn, i) => i === selected.value }, [selected]);
 useAttributes(el, { 'aria-expanded': isOpen });
@@ -95,7 +100,7 @@ withEl(el)
   .useAttributes({ 'aria-expanded': isOpen });
 ```
 
-The chain returns itself from every method — there is no `.cleanup()` terminator. Individual hooks handle their own cleanup automatically.
+The chain returns itself from every method — there is no `.cleanup()` terminator. Use standalone `useEvents` when you need the disposer. Return it from your hook or invoke it during teardown.
 
 ### What NOT to do
 

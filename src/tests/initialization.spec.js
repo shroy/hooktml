@@ -1,3 +1,4 @@
+import { expectLoggedError } from './setup.js'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { initializeComponents } from '../core/scanComponents'
 import * as registryModule from '../core/registry'
@@ -222,9 +223,6 @@ describe('Component Initialization', () => {
       { element: element2, componentName: 'Error' }
     ]
     
-    // Mock console.error to avoid cluttering test output
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    
     // Execute
     const result = initializeComponents(scanResults)
     
@@ -233,7 +231,7 @@ describe('Component Initialization', () => {
     expect(errorFn).toHaveBeenCalledTimes(1)
     
     // Verify error was logged
-    expect(consoleErrorSpy).toHaveBeenCalled()
+    expectLoggedError('Error in withHookContext:', new Error('Component initialization failed'))
     
     // Verify only successful component is in result
     expect(result).toHaveLength(1)

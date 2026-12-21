@@ -16,7 +16,7 @@ HookTML is a JavaScript library that lets you add interactive behavior to HTML w
 - 🧩 **Composable hooks** - Mix and match behavior with functional hooks
 - 🔌 **Declarative attributes** - Control behavior directly from your markup
 - ⚡ **Reactive computed signals** - Automatically derived values that update when dependencies change
-- 🧹 **Automatic cleanup** - No manual lifecycle management
+- 🧹 **Lifecycle cleanup** - Return a disposer from a hook or component
 - 🚀 **Progressive enhancement** - Perfect for server-rendered apps
 
 ## 📖 Learn More
@@ -60,13 +60,16 @@ export const Counter = (el, props) => {
 
   useText(display, () => `${count.value}`, [count]);
 
-  useEvents(increment, {
+  const dispose = useEvents(increment, {
     click: () => {
       count.value += 1;
     }
   });
 
-  return () => count.destroy();
+  return () => {
+    dispose();
+    count.destroy();
+  };
 };
 ```
 
@@ -131,7 +134,7 @@ You can also download and host the file locally:
     
     useText(display, () => count.value, [count]);
     
-    useEvents(increment, {
+    return useEvents(increment, {
       click: () => count.value = count.value + 1
     });
   }
@@ -309,7 +312,7 @@ export const useToggle = (el, props) => {
   const children = useChildren(el, "toggle");
   const { button, content } = children;
   
-  useEvents(button, {
+  return useEvents(button, {
     click: () => {
       content.toggleAttribute("hidden");
     }
@@ -351,13 +354,13 @@ You can use any native DOM APIs, other hooks, or internal helpers:
 
 ```js
 export const useFocusRing = (el, props) => {
-  useEvents(el, {
+  const dispose = useEvents(el, {
     focus: () => el.classList.add("has-focus"),
     blur: () => el.classList.remove("has-focus")
   });
   
-  // Optional cleanup function
   return () => {
+    dispose();
     el.classList.remove("has-focus");
   };
 };
@@ -395,10 +398,10 @@ useFocusRing(el, {}) // — no props
 
 Hooks are:
 1. Initialized when the element appears in the DOM
-2. Updated if their attributes change
+2. Preserved across rescans when they return a disposer
 3. Cleaned up when the element is removed
 
-If a hook returns a function, it will be called during cleanup:
+Return the function from `useEvents` or invoke it as part of your cleanup. In 0.7.0, a hook returning nothing can run more than once during startup or rescanning. An effect’s own cleanup runs before its next setup and at teardown.
 
 ```js
 return () => {
@@ -534,9 +537,9 @@ props = {
 
 ### Component Lifecycle
 
-Components follow the same lifecycle as hooks:
+Components are:
 1. Initialized when the element appears
-2. Updated if their attributes change
+2. Preserved across rescans while initialized
 3. Cleaned up when removed
 
 Components can return a simple cleanup function:
@@ -817,14 +820,14 @@ export const useTooltip = (el, { value }) => {
 You can extend the chainable API with your own hooks, making them available through the `with()` helper:
 
 ```js
-import { registerChainableHook } from 'hooktml';
+import { registerChainableHook, useEvents } from 'hooktml';
 
 // First create your hook function
 export const useRipple = (el, options = {}) => {
   // Ripple effect implementation
   const addRipple = (e) => { /* ... */ };
   
-  useEvents(el, {
+  return useEvents(el, {
     mousedown: addRipple
   });
 };
@@ -864,21 +867,23 @@ console.log(count.value);
 count.value += 1;
 ```
 
-Use `useEffect()` to react to changes:
+Call `useEffect` and `useText` inside a hook or component. At module scope an effect warns and does nothing. For example, register this hook before calling `start()` on a page containing `<button use-count></button>`.
 
 ```js
-useEffect(() => {
-  display.textContent = `${count.value}`;
-}, [count]);
+import { registerHook, signal, useEffect, useEvents } from 'hooktml';
+
+function useCount(el) {
+  const count = signal(0);
+  useEffect(() => {
+    el.textContent = String(count.value);
+  }, [count]);
+  return useEvents(el, { click: () => count.value++ });
+}
+
+registerHook(useCount);
 ```
 
-Or use the more declarative `useText()` hook:
-
-```js
-useText(display, () => `${count.value}`, [count]);
-```
-
-This callback runs anytime `count.value` changes, without re-rendering the component.
+For a text-only update, replace the effect inside `useCount` with `useText(el, () => String(count.value), [count])` and import `useText` from `hooktml`.
 
 #### Why Signals Instead of useState
 
@@ -943,11 +948,12 @@ const canDelete = computed(() =>
   userPermissions.value.includes('delete') && selectedUser.value?.status === 'active'
 );
 
-// UI automatically updates when any dependency changes
-useEffect(() => {
-  editBtn.disabled = !canEdit.value;
-  deleteBtn.disabled = !canDelete.value;
-}, [canEdit, canDelete]);
+export function Permissions(el, { children }) {
+  useEffect(() => {
+    children.edit.disabled = !canEdit.value;
+    children.delete.disabled = !canDelete.value;
+  }, [canEdit, canDelete]);
+}
 ```
 
 #### Computed Signals in Components
@@ -998,7 +1004,7 @@ export const useToggle = (el, props) => {
   const children = useChildren(el, "toggle");
   const { button, content } = children;
 
-  useEvents(button, {
+  return useEvents(button, {
     click: () => {
       content.toggleAttribute("hidden");
     }
@@ -1148,13 +1154,10 @@ export const Tabs = (el, props) => {
   }, [tabStates]);
   
   // Register click handlers for all tabs
-  tabs.forEach((tabEl) => {
-    useEvents(tabEl, {
-      click: () => {
-        const tabId = tabEl.getAttribute('tabs-tab');
-        activeTab.value = tabId;
-      }
-    });
+  return useEvents(tabs, {
+    click: (event) => {
+      activeTab.value = event.currentTarget.getAttribute('tabs-tab');
+    }
   });
 };
 ```
@@ -1188,11 +1191,10 @@ export const Modal = (el, props) => {
     document.body.style.overflow = '';
   };
   
-  useEvents(close, { click: hide });
-  useEvents(backdrop, { click: hide });
+  const disposeClicks = useEvents([close, backdrop], { click: hide });
   
   // Handle escape key
-  useEvents(document, {
+  const disposeKeys = useEvents(document, {
     keydown: (e) => {
       if (e.key === 'Escape' && el.getAttribute('modal-open') === 'true') {
         hide();
@@ -1202,6 +1204,8 @@ export const Modal = (el, props) => {
   
   return {
     cleanup: () => {
+      disposeClicks();
+      disposeKeys();
       document.body.style.overflow = '';
     },
     context: { open, hide }
