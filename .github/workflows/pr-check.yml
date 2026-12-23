@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main]
 
+# D-8 is limited to the approved, unpublished release. Later bases use normal checks.
+env:
+  RECOVERY_BASE: 6cade0c54b26cb430a9d72a36aadd4031926065f
+  RECOVERY_PARENT: 786f607306b9ed0943dc04dcf73d9f405a7bfb6f
+
 jobs:
   verify:
     permissions:
@@ -20,9 +25,21 @@ jobs:
       - name: Summarize public API changes
         run: node scripts/public-api.js --diff "${{ github.event.pull_request.base.sha }}"
       - run: yarn install --frozen-lockfile
-      - run: yarn verify
+      - name: Verify against the published baseline
         env:
           HOOKTML_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$HOOKTML_BASE_SHA" == "$RECOVERY_BASE" ]]; then
+            export HOOKTML_BASE_SHA="$RECOVERY_PARENT"
+          fi
+          yarn verify
+      - name: Require the approved 0.7.1 package bytes
+        if: github.event.pull_request.base.sha == env.RECOVERY_BASE
+        shell: bash
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/hooktml-0.7.1.tgz" | openssl base64 -A)" = \
+            'eE86xnDPoV52DCeACC36eba/8bItvUahqxJ/yc4cap4sb+zkH+k1GqcltcJhH84krHffe6tL/Uhk9fjviRYY0g=='
 
   version-check:
     permissions:
@@ -47,5 +64,45 @@ jobs:
             git show "$BASE_SHA:$policy" > "$RUNNER_TEMP/release-policy.mjs"
             policy="$RUNNER_TEMP/release-policy.mjs"
           fi
-          node "$policy" "$BASE_SHA" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$BASE_SHA" != "$RECOVERY_BASE" ]]; then
+            node "$policy" "$BASE_SHA" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Revalidate the original release with its own policy and real v0.7.0 tag.
+          node "$policy" "$RECOVERY_PARENT" "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { execFileSync } from 'node:child_process'
+
+          const { BASE_SHA: base, GITHUB_SHA: merge, RECOVERY_PARENT: parent } = process.env
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
+          const resolve = ref => git('rev-parse', '--verify', ref).trim()
+          const published = '0ccf35f4002331120bc6372d9794d86e70714c97'
+          assert.equal(resolve(base + '^'), parent)
+          assert.equal(resolve(merge + '^1'), base)
+          assert.equal(resolve('refs/tags/v0.7.0^{commit}'), published)
+
+          // Compare the entire merge diff, including modes, additions and both sides of renames.
+          const diff = git('diff', '--raw', '-z', '--no-abbrev', '--no-renames',
+            '--ignore-submodules=none', base, merge, '--').split('\0')
+          const checks = '.github/workflows/pr-check.yml'
+          const publisher = '.github/workflows/publish.yml'
+          const modified = (path, blob) => `:100644 100644 ${resolve(base + ':' + path)} ${blob} M`
+          assert.deepEqual(diff, [
+            modified(checks, resolve(merge + ':' + checks)), checks,
+            modified(publisher, '7fc02b62a05af65892a743d1c0bc6b03da51c590'), publisher, ''
+          ], 'Recovery requires exactly the two workflow edits and the reviewed publisher')
+
+          const response = await fetch('https://registry.npmjs.org/hooktml', {
+            redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000)
+          })
+          assert.equal(response.status, 200)
+          const pkg = await response.json()
+          assert.equal(pkg.name, 'hooktml')
+          assert.equal(pkg['dist-tags'].latest, '0.7.0')
+          assert.equal(pkg.versions['0.7.0'].gitHead, published)
+          assert.equal(Object.hasOwn(pkg.versions, '0.7.1'), false)
+          assert.equal(Object.hasOwn(pkg.time, '0.7.1'), false)
+          NODE
         shell: bash

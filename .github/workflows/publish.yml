@@ -7,25 +7,28 @@ on:
 
 jobs:
   publish:
+    if: github.repository == 'shroy/hooktml' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org/
+          node-version: '22.17.0'
+          package-manager-cache: false
 
       - name: Check if version already published
         id: check
         run: |
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if git tag | grep -q "^v${VERSION}$"; then
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Tag v$VERSION already exists — skipping publish"
           else
@@ -33,23 +36,29 @@ jobs:
             echo "New version $VERSION detected — will publish"
           fi
 
-      - name: Install dependencies
+      - name: Install dependencies and pin npm for trusted publishing
         if: steps.check.outputs.skip == 'false'
-        run: yarn install --frozen-lockfile
+        run: |
+          npm install --global npm@11.21.3 --ignore-scripts
+          test "$(npm --version)" = 11.21.3
+          yarn install --frozen-lockfile
 
-      - name: Run tests
+      - name: Verify tests, build and packed package
         if: steps.check.outputs.skip == 'false'
-        run: npm test
+        run: yarn verify
 
-      - name: Build
-        if: steps.check.outputs.skip == 'false'
-        run: npm run build
+      - name: Check approved recovery package
+        if: steps.check.outputs.skip == 'false' && steps.check.outputs.version == '0.7.1'
+        shell: bash
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/hooktml-0.7.1.tgz" | openssl base64 -A)" = \
+            'eE86xnDPoV52DCeACC36eba/8bItvUahqxJ/yc4cap4sb+zkH+k1GqcltcJhH84krHffe6tL/Uhk9fjviRYY0g=='
 
-      - name: Publish to npm
+      - name: Publish to npm using GitHub OIDC
         if: steps.check.outputs.skip == 'false'
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{secrets.npm_token}}
+        # Publish from the checkout for gitHead. Do not rebuild after verification.
+        run: npm publish --ignore-scripts --registry=https://registry.npmjs.org/
 
       - name: Extract changelog entry
         if: steps.check.outputs.skip == 'false'
@@ -60,11 +69,11 @@ jobs:
       - name: Create tag and GitHub release
         if: steps.check.outputs.skip == 'false'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
-          VERSION="${{ steps.check.outputs.version }}"
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-          gh release create "v$VERSION" \
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA"
+          gh release create "v$VERSION" --verify-tag \
             --title "v$VERSION" \
             --notes-file /tmp/release-body.md
