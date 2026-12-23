@@ -37,9 +37,9 @@ const isElementNode = (node) => node.nodeType === Node.ELEMENT_NODE
  * Processes a mutation record
  * @param {MutableObserverState} state - Observer state
  * @param {MutationRecord} mutation - Mutation record to process
- * @param {Set<ChildrenWatcher>} triggeredWatchers - Watchers notified during this delivery
+ * @param {Set<ChildrenWatcher>} pendingWatchers - Watchers to notify after lifecycle processing
  */
-const processMutation = (state, mutation, triggeredWatchers) => {
+const processMutation = (state, mutation, pendingWatchers) => {
   // Handle removed nodes
   const removedNodes = mutation.removedNodes || []
   const removedElements = Array.from(removedNodes)
@@ -82,7 +82,7 @@ const processMutation = (state, mutation, triggeredWatchers) => {
     affectedElements.push(mutation.target)
   }
   if (isNonEmptyArray(affectedElements)) {
-    triggerChildrenWatchers(affectedElements, triggeredWatchers)
+    collectChildrenWatchers(affectedElements, pendingWatchers)
   }
 
   // Refresh to handle added nodes and attribute changes
@@ -130,8 +130,21 @@ const createElementObserver = (root, delegate) => {
 
   const mutationObserver = new MutationObserver((mutations) => {
     if (state.started) {
-      const triggeredWatchers = new Set()
-      mutations.forEach(mutation => processMutation(state, mutation, triggeredWatchers))
+      const pendingWatchers = new Set()
+      mutations.forEach(mutation => processMutation(state, mutation, pendingWatchers))
+
+      // Hooks can establish nested scopes and later removals can dispose watchers.
+      pendingWatchers.forEach(watcher => {
+        if (!childrenWatchers.has(watcher)) return
+        tryCatch({
+          fn: watcher.callback,
+          onError: (error) => {
+            if (getConfig().debug) {
+              logger.error('Error in children watcher callback:', error)
+            }
+          }
+        })
+      })
     }
   })
 
@@ -335,27 +348,23 @@ export const registerChildrenWatcher = (element, prefix, callback) => {
 }
 
 /**
- * Triggers children watchers for elements that may have changed
+ * Collects watchers whose child scope includes a changed element
  * @param {HTMLElement[]} elements - Elements that may have changed
- * @param {Set<ChildrenWatcher>} triggeredWatchers - Watchers notified during this delivery
+ * @param {Set<ChildrenWatcher>} pendingWatchers - Watchers to notify after lifecycle processing
  */
-const triggerChildrenWatchers = (elements, triggeredWatchers) => {
+const collectChildrenWatchers = (elements, pendingWatchers) => {
   elements.forEach(element => {
     childrenWatchers.forEach(watcher => {
-      // Check if this element is a descendant of or is the watched element
-      if (watcher.element === element || (watcher.element.isConnected && watcher.element.contains(element))) {
-        if (!triggeredWatchers.has(watcher)) {
-          triggeredWatchers.add(watcher)
-          tryCatch({
-            fn: watcher.callback,
-            onError: (error) => {
-              if (getConfig().debug) {
-                logger.error('Error in children watcher callback:', error)
-              }
-            }
-          })
+      if (pendingWatchers.has(watcher)) return
+      const root = watcher.element
+      if (root !== element) {
+        if (!root.isConnected || !root.contains(element)) return
+        // A nested use-* boundary only hides children of the same prefix.
+        for (let node = element; node !== root; node = node.parentElement) {
+          if (node.hasAttribute(`use-${watcher.prefix}`)) return
         }
       }
+      pendingWatchers.add(watcher)
     })
   })
 }

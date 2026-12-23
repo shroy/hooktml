@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { start, useChildren } from '../../index.browser.js'
+import { registerHook, start, useChildren } from '../../index.browser.js'
 
 let runtime
 
@@ -10,8 +10,8 @@ afterEach(async () => {
   runtime?.stop()
 })
 
-function watch(root) {
-  const { item, items } = useChildren(root, 'demo', { signals: ['item'] })
+function watch(root, prefix = 'demo') {
+  const { item, items } = useChildren(root, prefix, { signals: ['item'] })
   const notify = vi.fn()
   items.subscribe(notify)
   const scan = vi.spyOn(root, 'getElementsByTagName')
@@ -115,4 +115,112 @@ it('only traverses the detached subtree for cleanup when no children are watched
   await Promise.resolve()
   expect(parentScan).not.toHaveBeenCalled()
   expect(subtreeScan).toHaveBeenCalledTimes(1)
+})
+
+it('scans the final scope after hooks initialize within the delivery', async () => {
+  registerHook(function useScope(el) {
+    el.setAttribute('use-demo', '')
+    return () => {}
+  })
+  document.body.innerHTML = '<div use-demo><i demo-item id="a"></i><b></b></div>'
+  const root = document.body.firstElementChild
+  const a = root.firstElementChild
+  runtime = start()
+  const list = watch(root)
+
+  root.lastElementChild.remove()
+  root.insertAdjacentHTML('afterbegin', '<section use-scope><i demo-item id="b"></i></section>')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(root.firstElementChild.hasAttribute('use-demo')).toBe(true)
+  expect(list.item.value).toBe(a)
+  expect(list.items.value).toEqual([a])
+  expect(list.scan).toHaveBeenCalledTimes(1)
+  expect(list.notify).toHaveBeenCalledTimes(1)
+  expect(list.notify).toHaveBeenCalledWith([a])
+  expect(list.items.value).toEqual(useChildren(root, 'demo').items)
+})
+
+it('keeps inner removals local to the nearest matching scope', async () => {
+  document.body.innerHTML = `
+    <div use-demo>
+      <i demo-item></i>
+      <section use-demo><i demo-item></i><span><i demo-item></i></span></section>
+    </div>`
+  const root = document.body.firstElementChild
+  const inner = root.lastElementChild
+  runtime = start()
+  const outer = watch(root)
+  const nested = watch(inner)
+  const original = outer.items.value
+
+  inner.firstElementChild.remove()
+  await Promise.resolve()
+  inner.lastElementChild.firstElementChild.remove()
+  await Promise.resolve()
+
+  expect(nested.scan).toHaveBeenCalledTimes(2)
+  expect(nested.notify).toHaveBeenCalledTimes(2)
+  expect(nested.item.value).toBeNull()
+  expect(nested.items.value).toEqual([])
+  expect(outer.scan).not.toHaveBeenCalled()
+  expect(outer.notify).not.toHaveBeenCalled()
+  expect(outer.items.value).toBe(original)
+})
+
+it('updates both prefixes on removal and skips a watcher disposed later in the batch', async () => {
+  document.body.innerHTML = `
+    <div use-demo>
+      <section use-other><i demo-item other-item></i><i demo-item other-item></i></section>
+      <i demo-item></i>
+    </div>`
+  const root = document.body.firstElementChild
+  const inner = root.firstElementChild
+  const last = root.lastElementChild
+  runtime = start()
+  const outer = watch(root)
+  const nested = watch(inner, 'other')
+
+  inner.firstElementChild.remove()
+  await Promise.resolve()
+  expect(outer.item.value).toBe(inner.firstElementChild)
+  expect(nested.item.value).toBe(inner.firstElementChild)
+  expect(nested.notify).toHaveBeenCalledTimes(1)
+
+  inner.firstElementChild.remove()
+  inner.remove()
+  await Promise.resolve()
+  expect(outer.item.value).toBe(last)
+  expect(outer.items.value).toEqual([last])
+  expect(outer.notify).toHaveBeenCalledTimes(2)
+  expect(nested.notify).toHaveBeenCalledTimes(1)
+})
+
+it('updates both sides of a move across a nested boundary and handles removing its wrapper', async () => {
+  document.body.innerHTML = `
+    <div use-demo>
+      <div><i demo-item></i><section use-demo><i demo-item></i></section></div>
+    </div>`
+  const root = document.body.firstElementChild
+  const wrapper = root.firstElementChild
+  const inner = wrapper.lastElementChild
+  const moved = inner.firstElementChild
+  runtime = start()
+  const outer = watch(root)
+  const nested = watch(inner)
+
+  wrapper.prepend(moved)
+  await Promise.resolve()
+  expect(outer.item.value).toBe(moved)
+  expect(nested.item.value).toBeNull()
+  expect(outer.notify).toHaveBeenCalledTimes(1)
+  expect(nested.notify).toHaveBeenCalledTimes(1)
+
+  wrapper.remove()
+  await Promise.resolve()
+  expect(outer.item.value).toBeNull()
+  expect(outer.items.value).toEqual([])
+  expect(outer.notify).toHaveBeenCalledTimes(2)
+  expect(nested.notify).toHaveBeenCalledTimes(1)
 })
