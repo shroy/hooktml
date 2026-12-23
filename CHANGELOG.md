@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Reactive `useChildren` signals now reflect removed and moved children. Each affected watcher rescans at most once per mutation delivery, even when several children move or disappear together ([#21](https://github.com/shroy/hooktml/issues/21)).
+- Reactive `useChildren` signals now reflect removed and moved children. Additions are visible when child hooks initialize. Batched removals share a scan, and a hook that creates a nested scope can trigger a follow-up scan ([#21](https://github.com/shroy/hooktml/issues/21)).
 
 ## [0.7.0] - 2026-08-28
 

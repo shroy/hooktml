@@ -224,3 +224,75 @@ it('updates both sides of a move across a nested boundary and handles removing i
   expect(outer.notify).toHaveBeenCalledTimes(2)
   expect(nested.notify).toHaveBeenCalledTimes(1)
 })
+
+it.each(['before', 'after'])('drops a moved item when its former parent becomes a scope %s the move', async order => {
+  document.body.innerHTML = `
+    <div use-demo>
+      <section><i demo-item id="a"></i></section>
+      <i demo-item id="c"></i>
+      <aside use-demo><i demo-item id="d"></i></aside>
+    </div>`
+  const root = document.body.firstElementChild
+  const [section, c, aside] = root.children
+  const a = section.firstElementChild
+  const d = aside.firstElementChild
+  runtime = start()
+  const outer = watch(root)
+  const nested = watch(aside)
+  expect(outer.items.value).toEqual([a, c])
+
+  if (order === 'before') section.setAttribute('use-demo', '')
+  aside.append(a)
+  if (order === 'after') section.setAttribute('use-demo', '')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(outer.item.value).toBe(c)
+  expect(outer.items.value).toEqual([c])
+  expect(nested.items.value).toEqual([d, a])
+  expect(outer.notify).toHaveBeenCalledTimes(1)
+  expect(nested.notify).toHaveBeenCalledTimes(1)
+})
+
+it('makes an added child visible to its own hook during initialization', async () => {
+  let items
+  registerHook(function useParent(el) {
+    items = useChildren(el, 'demo', { signals: ['item'] }).items
+    return () => {}
+  })
+  registerHook(function useChild(el) {
+    el.textContent = String(items.value.indexOf(el) + 1)
+    return () => {}
+  })
+  document.body.innerHTML = '<div use-parent><i demo-item id="a"></i></div>'
+  const root = document.body.firstElementChild
+  runtime = start()
+  expect(items.value).toEqual([root.firstElementChild])
+
+  root.insertAdjacentHTML('beforeend', '<i demo-item use-child id="b"></i>')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(items.value).toEqual([root.firstElementChild, root.lastElementChild])
+  expect(root.lastElementChild.textContent).toBe('2')
+})
+
+it('corrects an eager addition when its hook establishes a nested scope before removal processing', async () => {
+  registerHook(function useNestedScope(el) {
+    el.setAttribute('use-demo', '')
+    return () => {}
+  })
+  document.body.innerHTML = '<div use-demo><i demo-item id="a"></i><b></b></div>'
+  const root = document.body.firstElementChild
+  const a = root.firstElementChild
+  runtime = start()
+  const list = watch(root)
+
+  root.insertAdjacentHTML('afterbegin', '<section use-nested-scope><i demo-item id="b"></i></section>')
+  root.lastElementChild.remove()
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(list.item.value).toBe(a)
+  expect(list.items.value).toEqual([a])
+})
