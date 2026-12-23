@@ -72,7 +72,7 @@ it('rescans once for a removed subtree and once for a batch of separate removals
   expect(unrelated.notify).not.toHaveBeenCalled()
 })
 
-it('rescans each affected list once when moving within and between lists', async () => {
+it('preserves per-record move notifications and updates the former list once', async () => {
   document.body.innerHTML = `
     <div use-demo><i demo-item id="a"></i><i demo-item id="b"></i></div>
     <div use-demo><i demo-item id="c"></i></div>`
@@ -87,9 +87,12 @@ it('rescans each affected list once when moving within and between lists', async
   await Promise.resolve()
   expect(left.item.value).toBe(b)
   expect(left.items.value).toEqual([b, a])
-  expect(left.scan).toHaveBeenCalledTimes(1)
-  expect(left.notify).toHaveBeenCalledTimes(1)
+  // As on main, the moved node is in the destination during both records.
+  expect(left.scan).toHaveBeenCalledTimes(2)
+  expect(left.notify).toHaveBeenCalledTimes(2)
   expect(right.scan).not.toHaveBeenCalled()
+  left.scan.mockClear()
+  left.notify.mockClear()
 
   destination.prepend(b)
   await Promise.resolve()
@@ -97,10 +100,10 @@ it('rescans each affected list once when moving within and between lists', async
   expect(left.items.value).toEqual([a])
   expect(right.item.value).toBe(b)
   expect(right.items.value).toEqual([b, c])
-  expect(left.scan).toHaveBeenCalledTimes(2)
-  expect(left.notify).toHaveBeenCalledTimes(2)
-  expect(right.scan).toHaveBeenCalledTimes(1)
-  expect(right.notify).toHaveBeenCalledTimes(1)
+  expect(left.scan).toHaveBeenCalledTimes(1)
+  expect(left.notify).toHaveBeenCalledTimes(1)
+  expect(right.scan).toHaveBeenCalledTimes(2)
+  expect(right.notify).toHaveBeenCalledTimes(2)
 })
 
 it('only traverses the detached subtree for cleanup when no children are watched', async () => {
@@ -214,14 +217,14 @@ it('updates both sides of a move across a nested boundary and handles removing i
   await Promise.resolve()
   expect(outer.item.value).toBe(moved)
   expect(nested.item.value).toBeNull()
-  expect(outer.notify).toHaveBeenCalledTimes(1)
+  expect(outer.notify).toHaveBeenCalledTimes(2)
   expect(nested.notify).toHaveBeenCalledTimes(1)
 
   wrapper.remove()
   await Promise.resolve()
   expect(outer.item.value).toBeNull()
   expect(outer.items.value).toEqual([])
-  expect(outer.notify).toHaveBeenCalledTimes(2)
+  expect(outer.notify).toHaveBeenCalledTimes(3)
   expect(nested.notify).toHaveBeenCalledTimes(1)
 })
 
@@ -250,8 +253,8 @@ it.each(['before', 'after'])('drops a moved item when its former parent becomes 
   expect(outer.item.value).toBe(c)
   expect(outer.items.value).toEqual([c])
   expect(nested.items.value).toEqual([d, a])
-  expect(outer.notify).toHaveBeenCalledTimes(1)
-  expect(nested.notify).toHaveBeenCalledTimes(1)
+  expect(outer.notify).toHaveBeenCalledTimes(2)
+  expect(nested.notify).toHaveBeenCalledTimes(2)
 })
 
 it('makes an added child visible to its own hook during initialization', async () => {
@@ -295,4 +298,93 @@ it('corrects an eager addition when its hook establishes a nested scope before r
 
   expect(list.item.value).toBe(a)
   expect(list.items.value).toEqual([a])
+})
+
+const lists = new WeakMap()
+
+it.each(['same', 'other'])('shows the new index when a moved hook remounts in the %s list', async target => {
+  registerHook(function usePosition(el) {
+    el.textContent = String(lists.get(el.parentElement).items.value.indexOf(el) + 1)
+    return () => {}
+  })
+  document.body.innerHTML = `
+    <div use-demo><i demo-item id="a" use-position></i><i demo-item id="b"></i></div>
+    <div use-demo><i demo-item id="c"></i></div>`
+  const [left, right] = document.body.children
+  const [a, b] = left.children
+  const c = right.firstElementChild
+  lists.set(left, watch(left))
+  lists.set(right, watch(right))
+  runtime = start()
+  expect(a.textContent).toBe('1')
+
+  const destination = target === 'same' ? left : right
+  destination.append(a)
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(lists.get(destination).items.value).toEqual([target === 'same' ? b : c, a])
+  expect(a.textContent).toBe('2')
+})
+
+it('rescans a second addition after the first child hook scopes its parent', async () => {
+  registerHook(function useScopeParent(el) {
+    el.parentElement.setAttribute('use-demo', '')
+    return () => {}
+  })
+  document.body.innerHTML = '<div use-demo><i demo-item id="a"></i></div>'
+  const root = document.body.firstElementChild
+  const a = root.firstElementChild
+  runtime = start()
+  const list = watch(root)
+
+  root.insertAdjacentHTML('afterbegin', '<section><i demo-item id="b" use-scope-parent></i></section>')
+  root.insertAdjacentHTML('beforeend', '<i demo-item id="c"></i>')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(list.item.value).toBe(a)
+  expect(list.items.value).toEqual([a, root.lastElementChild])
+  expect(list.items.value).toEqual(useChildren(root, 'demo').items)
+})
+
+it.each(['before', 'after'])('rescans the outer list when a scope is set %s a nested addition', async order => {
+  document.body.innerHTML = '<div use-demo><section><i demo-item id="a"></i></section><i demo-item id="c"></i></div>'
+  const root = document.body.firstElementChild
+  const [section, c] = root.children
+  runtime = start()
+  const list = watch(root)
+
+  if (order === 'before') section.setAttribute('use-demo', '')
+  section.insertAdjacentHTML('beforeend', '<i demo-item id="e"></i>')
+  if (order === 'after') section.setAttribute('use-demo', '')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  expect(list.item.value).toBe(c)
+  expect(list.items.value).toEqual([c])
+})
+
+it('only emits for the changed signal when a former parent loses a child', async () => {
+  document.body.innerHTML = '<div use-demo><i demo-item></i><b demo-label></b><span></span></div>'
+  const root = document.body.firstElementChild
+  runtime = start()
+  const { items, labels } = useChildren(root, 'demo', { signals: ['item', 'label'] })
+  const original = items.value
+  const originalLabels = labels.value
+  const notify = vi.fn()
+  items.subscribe(notify)
+
+  root.lastElementChild.remove()
+  await Promise.resolve()
+  expect(notify).not.toHaveBeenCalled()
+  expect(items.value).toBe(original)
+  expect(labels.value).toBe(originalLabels)
+
+  root.lastElementChild.remove()
+  await Promise.resolve()
+
+  expect(notify).not.toHaveBeenCalled()
+  expect(items.value).toBe(original)
+  expect(labels.value).toEqual([])
 })

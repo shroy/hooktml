@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Reactive `useChildren` signals now reflect removed and moved children. Additions are visible when child hooks initialize. Batched removals share a scan, and a hook that creates a nested scope can trigger a follow-up scan ([#21](https://github.com/shroy/hooktml/issues/21)).
+- Reactive `useChildren` signals now reflect removed and moved children. Additions and moves keep their existing per-record notifications before hooks initialize. A former parent receives a follow-up update only for changed child signals ([#21](https://github.com/shroy/hooktml/issues/21)).
 
 ## [0.7.0] - 2026-08-28
 

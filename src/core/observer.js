@@ -34,16 +34,12 @@ import { clearHookInstances } from './hookInstanceRegistry.js'
 const isElementNode = (node) => node.nodeType === Node.ELEMENT_NODE
 
 /**
- * @typedef {{ pending: Set<ChildrenWatcher>, notified: Set<ChildrenWatcher>, scopeChanges: MutationRecord[] }} ChildrenBatch
- */
-
-/**
  * Processes a mutation record
  * @param {MutableObserverState} state - Observer state
  * @param {MutationRecord} mutation - Mutation record to process
- * @param {ChildrenBatch} batch - Current delivery
+ * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
  */
-const processMutation = (state, mutation, batch) => {
+const processMutation = (state, mutation, pendingRemovals) => {
   // Handle removed nodes
   const removedNodes = mutation.removedNodes || []
   const removedElements = Array.from(removedNodes)
@@ -69,14 +65,9 @@ const processMutation = (state, mutation, batch) => {
     }
   })
 
-  // Use the former parent, but defer removals until cleanup and initialization finish.
-  if (removedElements.length && isHTMLElement(mutation.target)) {
-    updateChildrenWatchers([mutation.target], batch, 'removal')
-  }
-
-  // Child hooks can read their position in the parent's signals during mount.
+  // Collect all affected elements for children watchers
   const addedNodes = mutation.addedNodes || []
-  const affectedElements = Array.from(addedNodes)
+  const addedElements = Array.from(addedNodes)
     .filter(node => isHTMLElement(node) && isElementNode(node))
     .flatMap(node => {
       const element = /** @type {HTMLElement} */ (node)
@@ -85,20 +76,35 @@ const processMutation = (state, mutation, batch) => {
       return [element, ...descendants]
     })
 
-  if (affectedElements.length) {
-    updateChildrenWatchers(affectedElements, batch, 'addition')
+  // A detached child can no longer identify its former ancestors. Only
+  // invalidate the scopes that could see children of its former parent.
+  const parent = mutation.target
+  if (removedElements.length && isHTMLElement(parent)) {
+    childrenWatchers.forEach(watcher => {
+      const root = watcher.element
+      if (!root.isConnected || !root.contains(parent)) return
+      for (let node = parent; node !== root; node = node.parentElement) {
+        if (node.hasAttribute(`use-${watcher.prefix}`)) return
+      }
+      pendingRemovals.add(watcher)
+    })
+  }
+
+  // Trigger children watchers for all affected elements
+  const affectedElements = [...removedElements, ...addedElements]
+  if (isNonEmptyArray(affectedElements)) {
+    triggerChildrenWatchers(affectedElements, pendingRemovals)
   }
 
   // Refresh to handle added nodes and attribute changes
-  refresh(state, batch)
+  refresh(state)
 }
 
 /**
  * Refreshes the element tracking
  * @param {MutableObserverState} state - Observer state
- * @param {ChildrenBatch} [batch] - Current delivery
  */
-const refresh = (state, batch) => {
+const refresh = (state) => {
   if (!state.started) return
 
   const matched = new Set(state.delegate.matchElements(state.root))
@@ -113,19 +119,8 @@ const refresh = (state, batch) => {
   // Add new elements
   const elementsToAdd = Array.from(matched).filter(el => !state.elements.has(el))
   elementsToAdd.forEach(element => {
-    // A hook may establish a new scope after the eager parent scan.
-    const parents = batch?.notified.size
-      ? Array.from(batch.notified).filter(({ element: root, prefix }) =>
-        root !== element && root.contains(element) && !element.hasAttribute(`use-${prefix}`))
-      : null
     state.delegate.addElement(element)
     state.elements.add(element)
-    parents?.forEach(watcher => {
-      if (element.hasAttribute(`use-${watcher.prefix}`)) {
-        batch.notified.delete(watcher)
-        batch.pending.add(watcher)
-      }
-    })
   })
 }
 
@@ -146,13 +141,10 @@ const createElementObserver = (root, delegate) => {
 
   const mutationObserver = new MutationObserver((mutations) => {
     if (state.started) {
-      const scopeChanges = mutations.filter(record => record.attributeName?.startsWith('use-'))
-      const batch = { scopeChanges, notified: new Set(), pending: new Set() }
-      mutations.forEach(mutation => processMutation(state, mutation, batch))
-
-      // A move within a list was already covered by its addition.
-      batch.pending.forEach(watcher => {
-        if (!batch.notified.has(watcher)) notifyChildrenWatcher(watcher)
+      const pendingRemovals = new Set()
+      mutations.forEach(mutation => processMutation(state, mutation, pendingRemovals))
+      pendingRemovals.forEach(watcher => {
+        if (childrenWatchers.has(watcher)) notifyChildrenWatcher(watcher, true)
       })
     }
   })
@@ -329,7 +321,7 @@ const createHookTMLDelegate = () => {
  * @typedef {Object} ChildrenWatcher
  * @property {HTMLElement} element - The element being watched
  * @property {string} prefix - The prefix for child elements
- * @property {() => void} callback - Callback to execute when children change
+ * @property {(removalOnly: boolean) => void} callback - Callback to execute when children change
  */
 
 /** @type {Set<ChildrenWatcher>} */
@@ -342,7 +334,7 @@ const childrenCleanup = new WeakMap()
  * Registers a watcher for children changes on an element
  * @param {HTMLElement} element - The element to watch
  * @param {string} prefix - The prefix for child elements
- * @param {() => void} callback - Callback to execute when children change
+ * @param {(removalOnly: boolean) => void} callback - Callback to execute when children change
  */
 export const registerChildrenWatcher = (element, prefix, callback) => {
   const watcher = { element, prefix, callback }
@@ -357,40 +349,35 @@ export const registerChildrenWatcher = (element, prefix, callback) => {
 }
 
 /**
- * Update additions before mount and defer removal-only updates until teardown finishes.
+ * Triggers children watchers for elements that may have changed
  * @param {HTMLElement[]} elements - Elements that may have changed
- * @param {ChildrenBatch} batch - Current delivery
- * @param {'addition' | 'removal'} change - Kind of child list change
+ * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
  */
-const updateChildrenWatchers = (elements, batch, change) => {
-  const removal = change === 'removal'
-  const watchers = removal ? batch.pending : batch.notified
+const triggerChildrenWatchers = (elements, pendingRemovals) => {
+  const triggeredWatchers = new Set()
+
   elements.forEach(element => {
     childrenWatchers.forEach(watcher => {
-      if (watchers.has(watcher)) return
-      const root = watcher.element
-      if (root !== element) {
-        if (!root.isConnected || !root.contains(element)) return
-        // A boundary changed in this batch cannot establish prior ownership.
-        const boundary = `use-${watcher.prefix}`
-        for (let node = element; node !== root; node = node.parentElement) {
-          if (!node.hasAttribute(boundary)) continue
-          if (removal && batch.scopeChanges.some(record =>
-            record.target === node && record.attributeName === boundary)) continue
-          return
+      // Check if this element is a descendant of or is the watched element
+      if (watcher.element === element || (watcher.element.isConnected && watcher.element.contains(element))) {
+        if (!triggeredWatchers.has(watcher)) {
+          triggeredWatchers.add(watcher)
+          // This normal pre-mount scan also covers earlier removals.
+          pendingRemovals.delete(watcher)
+          notifyChildrenWatcher(watcher, false)
         }
       }
-      watchers.add(watcher)
-      if (!removal) notifyChildrenWatcher(watcher)
     })
   })
 }
 
-/** @param {ChildrenWatcher} watcher */
-const notifyChildrenWatcher = watcher => {
-  if (!childrenWatchers.has(watcher)) return
+/**
+ * @param {ChildrenWatcher} watcher
+ * @param {boolean} removalOnly
+ */
+const notifyChildrenWatcher = (watcher, removalOnly) => {
   tryCatch({
-    fn: watcher.callback,
+    fn: () => watcher.callback(removalOnly),
     onError: (error) => {
       if (getConfig().debug) {
         logger.error('Error in children watcher callback:', error)
