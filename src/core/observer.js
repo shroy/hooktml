@@ -37,8 +37,9 @@ const isElementNode = (node) => node.nodeType === Node.ELEMENT_NODE
  * Processes a mutation record
  * @param {MutableObserverState} state - Observer state
  * @param {MutationRecord} mutation - Mutation record to process
-   */
-const processMutation = (state, mutation) => {
+ * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
+ */
+const processMutation = (state, mutation, pendingRemovals) => {
   // Handle removed nodes
   const removedNodes = mutation.removedNodes || []
   const removedElements = Array.from(removedNodes)
@@ -75,10 +76,24 @@ const processMutation = (state, mutation) => {
       return [element, ...descendants]
     })
 
+  // A detached child can no longer identify its former ancestors. Only
+  // invalidate the scopes that could see children of its former parent.
+  const parent = mutation.target
+  if (removedElements.length && isHTMLElement(parent)) {
+    childrenWatchers.forEach(watcher => {
+      const root = watcher.element
+      if (!root.isConnected || !root.contains(parent)) return
+      for (let node = parent; node !== root; node = node.parentElement) {
+        if (node.hasAttribute(`use-${watcher.prefix}`)) return
+      }
+      pendingRemovals.add(watcher)
+    })
+  }
+
   // Trigger children watchers for all affected elements
   const affectedElements = [...removedElements, ...addedElements]
   if (isNonEmptyArray(affectedElements)) {
-    triggerChildrenWatchers(affectedElements)
+    triggerChildrenWatchers(affectedElements, pendingRemovals)
   }
 
   // Refresh to handle added nodes and attribute changes
@@ -126,7 +141,11 @@ const createElementObserver = (root, delegate) => {
 
   const mutationObserver = new MutationObserver((mutations) => {
     if (state.started) {
-      mutations.forEach(mutation => processMutation(state, mutation))
+      const pendingRemovals = new Set()
+      mutations.forEach(mutation => processMutation(state, mutation, pendingRemovals))
+      pendingRemovals.forEach(watcher => {
+        if (childrenWatchers.has(watcher)) notifyChildrenWatcher(watcher, true)
+      })
     }
   })
 
@@ -302,7 +321,7 @@ const createHookTMLDelegate = () => {
  * @typedef {Object} ChildrenWatcher
  * @property {HTMLElement} element - The element being watched
  * @property {string} prefix - The prefix for child elements
- * @property {() => void} callback - Callback to execute when children change
+ * @property {(removalOnly: boolean) => void} callback - Callback to execute when children change
  */
 
 /** @type {Set<ChildrenWatcher>} */
@@ -315,7 +334,7 @@ const childrenCleanup = new WeakMap()
  * Registers a watcher for children changes on an element
  * @param {HTMLElement} element - The element to watch
  * @param {string} prefix - The prefix for child elements
- * @param {() => void} callback - Callback to execute when children change
+ * @param {(removalOnly: boolean) => void} callback - Callback to execute when children change
  */
 export const registerChildrenWatcher = (element, prefix, callback) => {
   const watcher = { element, prefix, callback }
@@ -332,8 +351,9 @@ export const registerChildrenWatcher = (element, prefix, callback) => {
 /**
  * Triggers children watchers for elements that may have changed
  * @param {HTMLElement[]} elements - Elements that may have changed
+ * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
  */
-const triggerChildrenWatchers = (elements) => {
+const triggerChildrenWatchers = (elements, pendingRemovals) => {
   const triggeredWatchers = new Set()
 
   elements.forEach(element => {
@@ -342,17 +362,27 @@ const triggerChildrenWatchers = (elements) => {
       if (watcher.element === element || (watcher.element.isConnected && watcher.element.contains(element))) {
         if (!triggeredWatchers.has(watcher)) {
           triggeredWatchers.add(watcher)
-          tryCatch({
-            fn: watcher.callback,
-            onError: (error) => {
-              if (getConfig().debug) {
-                logger.error('Error in children watcher callback:', error)
-              }
-            }
-          })
+          // This normal pre-mount scan also covers earlier removals.
+          pendingRemovals.delete(watcher)
+          notifyChildrenWatcher(watcher, false)
         }
       }
     })
+  })
+}
+
+/**
+ * @param {ChildrenWatcher} watcher
+ * @param {boolean} removalOnly
+ */
+const notifyChildrenWatcher = (watcher, removalOnly) => {
+  tryCatch({
+    fn: () => watcher.callback(removalOnly),
+    onError: (error) => {
+      if (getConfig().debug) {
+        logger.error('Error in children watcher callback:', error)
+      }
+    }
   })
 }
 

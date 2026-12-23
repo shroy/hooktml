@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-20
+
+### Fixed
+
+- Reactive `useChildren` signals now reflect removed and moved children. Additions and moves keep their existing per-record notifications before hooks initialize. A former parent receives a follow-up update only for changed child signals ([#21](https://github.com/shroy/hooktml/issues/21)).
+
 ## [0.7.0] - 2026-08-28
 
 ### Fixed

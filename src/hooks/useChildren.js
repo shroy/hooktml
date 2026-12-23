@@ -66,7 +66,8 @@ export const useChildren = (element, prefix, config = {}) => {
 
     const all = element.getElementsByTagName('*')
 
-    for (let i = 0; i < all.length; i++) {
+    // The scan is read-only. Avoid repeatedly querying the live collection.
+    for (let i = 0, length = all.length; i < length; i++) {
       const el = all[i]
       if (!isHTMLElement(el)) continue
 
@@ -119,7 +120,7 @@ export const useChildren = (element, prefix, config = {}) => {
 
   // Register for DOM watching if any signals are requested
   if (isNonEmptyArray(signals)) {
-    registerChildrenWatcher(element, prefix, () => {
+    registerChildrenWatcher(element, prefix, removalOnly => {
       scanElements()
 
       Object.keys(elementsByKey).forEach(key => {
@@ -131,6 +132,13 @@ export const useChildren = (element, prefix, config = {}) => {
             children[key].value = isNonEmptyArray(elements) ? elements[0] : null
           }
           if (children[pluralKey] && isSignal(children[pluralKey])) {
+            // Only the extra removal scan can skip unchanged lists. Normal
+            // per-record scans keep their existing notification behavior.
+            if (removalOnly) {
+              const previous = children[pluralKey].value
+              if (isArray(previous) && previous.length === elements.length &&
+                  elements.every((el, i) => el === previous[i])) return
+            }
             children[pluralKey].value = elements
           }
         }
