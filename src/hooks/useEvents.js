@@ -11,6 +11,14 @@ import {
 import { getCurrentContext, queueEffect } from '../core/hookContext.js'
 import { logger } from '../utils/logger.js'
 
+// Keep the returned function outside the binding's scope so a saved disposer
+// releases the effect, owner cleanup set and targets on its first call.
+const createDisposer = (cleanup) => () => {
+  const run = cleanup
+  cleanup = undefined
+  run?.()
+}
+
 /**
  * Hook for adding event listeners with automatic cleanup
  * @param {EventTarget|EventTarget[]|null|undefined} elementOrElements - The element(s) to attach events to (HTMLElement, Document, Window, array of these, or null/undefined)
@@ -97,11 +105,11 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
   // A reactive update replaces listeners. Disposal ends the whole binding.
   const cancel = isNonEmptyArray(allDeps) ? queueEffect(updateEventListeners, allDeps) : undefined
   const cleanups = getCurrentContext()?.cleanups
-  const dispose = () => {
+  const dispose = createDisposer(() => {
     cleanups?.delete(dispose)
     removeEventListeners()
     cancel?.()
-  }
+  })
   cleanups?.add(dispose)
   return dispose
 }

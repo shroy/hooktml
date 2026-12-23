@@ -68,6 +68,21 @@ describe('useEvents', () => {
     expect(removeEventSpy).toHaveBeenCalledWith('mouseover', expect.any(Function))
   })
 
+  it('makes a saved disposer inert as soon as cleanup starts', () => {
+    const dispose = withHookContext(element, () =>
+      useEvents(element, { click: vi.fn() }, [signal(0)])
+    )
+    const remove = element.removeEventListener.bind(element)
+    const removals = vi.spyOn(element, 'removeEventListener').mockImplementationOnce((...args) => {
+      dispose()
+      remove(...args)
+    })
+
+    dispose()
+    dispose()
+    expect(removals).toHaveBeenCalledOnce()
+  })
+
   it('permanently disposes reactive listeners and their subscriptions', () => {
     const first = vi.fn()
     const next = vi.fn()
