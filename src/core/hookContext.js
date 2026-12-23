@@ -2,20 +2,20 @@
  * This module provides a React-like hook context system to manage
  * component-scoped hooks and cleanup functions.
  */
-import { isFunction, isNil, isEmptyArray, isNotNil, isNonEmptyArray, isArray, isObject, isSignal } from '../utils/type-guards.js'
+import { isFunction, isNil, isEmptyArray, isNonEmptyArray, isArray, isObject, isSignal } from '../utils/type-guards.js'
 import { tryCatch } from '../utils/try-catch.js'
 import { getConfig } from './config.js'
 import { logger } from '../utils/logger.js'
 
 /**
  * Stack of active hook contexts
- * @type {Array<{element: HTMLElement, effectQueue: Function[], cleanups: Function[]}>}
+ * @type {Array<{element: HTMLElement, effectQueue: Function[], cleanups: Set<Function>}>}
  */
 const hookContextStack = []
 
 /**
  * Map to store cleanup functions for each element
- * @type {WeakMap<HTMLElement, Function[]>}
+ * @type {WeakMap<HTMLElement, Set<Function>>}
  */
 const componentCleanups = new WeakMap()
 
@@ -49,16 +49,10 @@ const initializedEffects = new WeakMap()
  * @returns {Object} - The hook context object
  */
 export const createHookContext = (element) => {
-  const context = {
-    element,
-    effectQueue: [],
-    cleanups: []
-  }
-  
-  // Get existing cleanups or initialize an empty array
-  const existingCleanups = componentCleanups.get(element) || []
-  componentCleanups.set(element, existingCleanups)
-  
+  const cleanups = componentCleanups.get(element) || new Set()
+  componentCleanups.set(element, cleanups)
+  const context = { element, effectQueue: [], cleanups }
+
   // Reset effect order for this element
   effectOrder.set(element, 0)
   
@@ -204,6 +198,11 @@ const runCleanup = (cleanup) => {
  * @param {Array} dependencies - Array of dependencies (empty array for one-time effects)
  */
 export const useEffect = (setupFn, dependencies) => {
+  queueEffect(setupFn, dependencies)
+}
+
+// Internal cancellation lets useEvents stop its own subscriptions before teardown.
+export const queueEffect = (setupFn, dependencies) => {
   const context = getCurrentContext()
   
   if (!context) {
@@ -247,7 +246,11 @@ export const useEffect = (setupFn, dependencies) => {
   }
   
   // Create effect wrapper that handles signal subscriptions
+  let cancelled = false
+  let effectSubs
   const effectWrapper = () => {
+    if (cancelled) return
+
     // Get or create subscription map for this element
     let elementSubs = effectSubscriptions.get(element)
     if (!elementSubs) {
@@ -256,7 +259,7 @@ export const useEffect = (setupFn, dependencies) => {
     }
     
     // Get or create subscription set for this effect order
-    let effectSubs = elementSubs.get(currentOrder)
+    effectSubs = elementSubs.get(currentOrder)
     if (!effectSubs) {
       effectSubs = new Set()
       elementSubs.set(currentOrder, effectSubs)
@@ -271,7 +274,7 @@ export const useEffect = (setupFn, dependencies) => {
       if (isSignal(dep)) {
         const unsubscribe = dep.subscribe(() => {
           // Re-run effect when signal changes
-          runEffect()
+          if (!cancelled) runEffect()
         })
         effectSubs.add(unsubscribe)
       }
@@ -308,6 +311,12 @@ export const useEffect = (setupFn, dependencies) => {
   
   // Queue the effect for execution
   context.effectQueue.push(effectWrapper)
+  return () => {
+    if (cancelled) return
+    cancelled = true
+    effectSubs?.forEach(unsub => unsub())
+    effectSubs?.clear()
+  }
 }
 
 /**
@@ -320,7 +329,7 @@ export const runCleanupFunctions = (element) => {
   let hasCleanups = false
   
   // Run regular cleanup functions
-  if (isNotNil(cleanups) && isNonEmptyArray(cleanups)) {
+  if (cleanups?.size) {
     cleanups.forEach(cleanup => {
       runCleanup(cleanup)
     })
@@ -366,7 +375,7 @@ export const hasCleanupFunctions = (element) => {
   const elementSubs = effectSubscriptions.get(element)
   
   return Boolean(
-    (isNotNil(cleanups) && isNonEmptyArray(cleanups)) ||
+    cleanups?.size ||
     (elementSubs && elementSubs.size > 0)
   )
 } 

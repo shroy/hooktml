@@ -8,14 +8,14 @@ import {
   isEmptyArray,
   isNonEmptyArray
 } from '../utils/type-guards.js'
-import { useEffect } from '../core/hookContext.js'
+import { getCurrentContext, queueEffect } from '../core/hookContext.js'
 import { logger } from '../utils/logger.js'
 
 /**
  * Hook for adding event listeners with automatic cleanup
  * @param {EventTarget|EventTarget[]|null|undefined} elementOrElements - The element(s) to attach events to (HTMLElement, Document, Window, array of these, or null/undefined)
  * @param {Record<string, (event: Event, index: number) => void | {value: (event: Event, index: number) => void, subscribe: Function}>} eventMap - Object mapping event names to handlers or signals containing handlers
- * @returns {Function} Cleanup function that removes all event listeners
+ * @returns {Function} Idempotent cleanup that removes listeners and stops reactive updates
  */
 export const useEvents = (elementOrElements, eventMap, deps = []) => {
 
@@ -43,7 +43,7 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
   }
 
   const implicitDeps = Object.values(eventMap).filter(isSignal)
-  const allDeps = implicitDeps.concat(deps);
+  const allDeps = implicitDeps.concat(deps)
 
   // Maps event names to per-element wrapper functions (parallel to `elements`)
   const currentHandlers = new Map()
@@ -94,11 +94,14 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
 
   updateEventListeners()
 
-  if (isNonEmptyArray(allDeps)) {
-    useEffect(() => {
-      updateEventListeners()
-    }, allDeps)
+  // A reactive update replaces listeners. Disposal ends the whole binding.
+  const cancel = isNonEmptyArray(allDeps) ? queueEffect(updateEventListeners, allDeps) : undefined
+  const cleanups = getCurrentContext()?.cleanups
+  const dispose = () => {
+    cleanups?.delete(dispose)
+    removeEventListeners()
+    cancel?.()
   }
-
-  return removeEventListeners
-} 
+  cleanups?.add(dispose)
+  return dispose
+}
