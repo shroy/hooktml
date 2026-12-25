@@ -401,12 +401,18 @@ Hooks are:
 2. Preserved across rescans when they return a disposer
 3. Cleaned up when the element is removed
 
-Return the function from `useEvents` or invoke it as part of your cleanup. In 0.7.0, a hook returning nothing can run more than once during startup or rescanning. An effect’s own cleanup runs before its next setup and at teardown.
+Listeners registered with `useEvents` during hook or component initialization are removed on teardown, including listeners on `window` and `document`. Call the returned disposer for early cleanup or when binding outside a hook or component. It stops reactive updates too and is safe to call more than once.
+
+Keep returning a disposer from your hook. A hook returning nothing can run more than once during startup or rescanning. An effect’s own cleanup runs before its next setup and at teardown.
 
 ```js
-return () => {
-  // Clean up resources, event listeners, etc.
-};
+function useDismiss(el) {
+  return useEvents(document, {
+    keydown(event) {
+      if (event.key === 'Escape') el.hidden = true;
+    }
+  });
+}
 ```
 
 ---

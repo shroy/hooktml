@@ -100,7 +100,7 @@ withEl(el)
   .useAttributes({ 'aria-expanded': isOpen });
 ```
 
-The chain returns itself from every method — there is no `.cleanup()` terminator. Use standalone `useEvents` when you need the disposer. Return it from your hook or invoke it during teardown.
+The chain returns itself from every method — there is no `.cleanup()` terminator. Use standalone `useEvents` when you need the disposer. Return it from your hook to avoid duplicate registration on rescans. Bindings created during hook or component initialization are removed on teardown. Call the disposer for early or outside-context cleanup. It also stops reactive updates and is safe to call repeatedly.
 
 ### What NOT to do
 

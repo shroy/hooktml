@@ -68,6 +68,63 @@ describe('useEvents', () => {
     expect(removeEventSpy).toHaveBeenCalledWith('mouseover', expect.any(Function))
   })
 
+  it('makes a saved disposer inert as soon as cleanup starts', () => {
+    const dispose = withHookContext(element, () =>
+      useEvents(element, { click: vi.fn() }, [signal(0)])
+    )
+    const remove = element.removeEventListener.bind(element)
+    const removals = vi.spyOn(element, 'removeEventListener').mockImplementationOnce((...args) => {
+      dispose()
+      remove(...args)
+    })
+
+    dispose()
+    dispose()
+    expect(removals).toHaveBeenCalledOnce()
+  })
+
+  it('permanently disposes reactive listeners and their subscriptions', () => {
+    const first = vi.fn()
+    const next = vi.fn()
+    const handler = signal(first)
+    const unsubscribe = vi.fn()
+    const dependency = { value: 0, subscribe: vi.fn(() => unsubscribe) }
+    const dispose = withHookContext(element, () =>
+      useEvents(element, { click: handler }, [dependency])
+    )
+    element.click()
+    expect(first).toHaveBeenCalledOnce()
+
+    dispose()
+    dispose()
+    handler.value = next
+    element.click()
+    expect(next).not.toHaveBeenCalled()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+
+    // A dependency may already have queued a notification before disposal.
+    const [notify] = dependency.subscribe.mock.calls[0]
+    notify()
+    element.click()
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('does not subscribe or reattach when disposed before queued setup', () => {
+    const click = vi.fn()
+    const handler = signal(click)
+    const subscribe = vi.spyOn(handler, 'subscribe')
+    const dispose = withHookContext(element, () => {
+      const remove = useEvents(element, { click: handler })
+      element.click()
+      remove()
+      return remove
+    })
+    expect(dispose).toBeTypeOf('function')
+    element.click()
+    expect(click).toHaveBeenCalledOnce()
+    expect(subscribe).not.toHaveBeenCalled()
+  })
+
   it('should skip non-function handlers with a warning', () => {
     // @ts-ignore - Testing logger methods
     const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => { })

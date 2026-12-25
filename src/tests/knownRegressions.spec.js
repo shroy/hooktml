@@ -32,7 +32,7 @@ it.fails('initializes a void hook once per mount across startup and rescans', as
   expect(mounted).toHaveBeenCalledTimes(2)
 })
 
-it.fails('disposes local and external listeners and subscriptions on removal', async () => {
+it('disposes local and external listeners and subscriptions on removal', async () => {
   const click = vi.fn()
   const ping = vi.fn()
   const next = vi.fn()

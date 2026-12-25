@@ -8,14 +8,22 @@ import {
   isEmptyArray,
   isNonEmptyArray
 } from '../utils/type-guards.js'
-import { useEffect } from '../core/hookContext.js'
+import { getCurrentContext, queueEffect } from '../core/hookContext.js'
 import { logger } from '../utils/logger.js'
+
+// Keep the returned function outside the binding's scope so a saved disposer
+// releases the effect, owner cleanup set and targets on its first call.
+const createDisposer = (cleanup) => () => {
+  const run = cleanup
+  cleanup = undefined
+  run?.()
+}
 
 /**
  * Hook for adding event listeners with automatic cleanup
  * @param {EventTarget|EventTarget[]|null|undefined} elementOrElements - The element(s) to attach events to (HTMLElement, Document, Window, array of these, or null/undefined)
  * @param {Record<string, (event: Event, index: number) => void | {value: (event: Event, index: number) => void, subscribe: Function}>} eventMap - Object mapping event names to handlers or signals containing handlers
- * @returns {Function} Cleanup function that removes all event listeners
+ * @returns {Function} Idempotent cleanup that removes listeners and stops reactive updates
  */
 export const useEvents = (elementOrElements, eventMap, deps = []) => {
 
@@ -43,7 +51,7 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
   }
 
   const implicitDeps = Object.values(eventMap).filter(isSignal)
-  const allDeps = implicitDeps.concat(deps);
+  const allDeps = implicitDeps.concat(deps)
 
   // Maps event names to per-element wrapper functions (parallel to `elements`)
   const currentHandlers = new Map()
@@ -94,11 +102,14 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
 
   updateEventListeners()
 
-  if (isNonEmptyArray(allDeps)) {
-    useEffect(() => {
-      updateEventListeners()
-    }, allDeps)
-  }
-
-  return removeEventListeners
-} 
+  // A reactive update replaces listeners. Disposal ends the whole binding.
+  const cancel = isNonEmptyArray(allDeps) ? queueEffect(updateEventListeners, allDeps) : undefined
+  const cleanups = getCurrentContext()?.cleanups
+  const dispose = createDisposer(() => {
+    cleanups?.delete(dispose)
+    removeEventListeners()
+    cancel?.()
+  })
+  cleanups?.add(dispose)
+  return dispose
+}
