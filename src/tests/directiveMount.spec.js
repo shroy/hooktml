@@ -307,6 +307,31 @@ it('disposes only the failed setup’s events before retrying', async () => {
   expect(nested).toHaveBeenCalledOnce()
 })
 
+it('continues disposing failed setup bindings and reports the setup error when a disposer throws', () => {
+  const setupError = new Error('setup failed')
+  const cleanupError = new Error('removal failed')
+  const broken = document.createElement('button')
+  vi.spyOn(broken, 'removeEventListener').mockImplementation(() => { throw cleanupError })
+  const healthy = vi.fn()
+  const sibling = vi.fn()
+  registerHook(function useSibling(el) {
+    useEvents(el, { click: sibling })
+  })
+  registerHook(function useFragile(el) {
+    useEvents(broken, { click: vi.fn() })
+    useEvents(el, { click: healthy })
+    throw setupError
+  })
+
+  document.body.innerHTML = '<button use-sibling use-fragile></button>'
+  runtime = start()
+  document.body.firstElementChild.click()
+  expect(sibling).toHaveBeenCalledOnce()
+  expect.soft(healthy).not.toHaveBeenCalled()
+  expectLoggedError('Error in effect cleanup:', cleanupError)
+  expectLoggedError('Error in withHookContext:', setupError)
+})
+
 it('forgets a failed scan on removal even before the observer tracks the element', async () => {
   const error = new Error('early failure')
   const attempt = vi.fn().mockImplementationOnce(() => { throw error })

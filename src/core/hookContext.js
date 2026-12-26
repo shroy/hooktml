@@ -181,7 +181,7 @@ export const withHookContext = (element, callback) => {
  * Runs a cleanup function if it exists
  * @param {Function} cleanup - The cleanup function to run
  */
-const runCleanup = (cleanup) => {
+export const runCleanup = (cleanup) => {
   if (!isFunction(cleanup)) return
   
   tryCatch({

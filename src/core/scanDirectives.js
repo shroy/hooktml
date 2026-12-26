@@ -4,7 +4,7 @@ import { isHTMLElement, isNotNil, isFunction, isEmptyArray } from '../utils/type
 import { tryCatch } from '../utils/try-catch.js'
 import { extractHookProps } from '../utils/props.js'
 import { lifecycleManager } from './initialization.js'
-import { getCurrentContext, withHookContext } from './hookContext.js'
+import { getCurrentContext, runCleanup, withHookContext } from './hookContext.js'
 import { logger } from '../utils/logger.js'
 import { getConfig } from './config.js'
 import { storeHookInstance } from './hookInstanceRegistry.js'
@@ -98,7 +98,7 @@ export const processElementHooks = (element, attributeName, retryId) => {
           } catch (error) {
             stateManager.markDirectiveFailed(element, hookName, scanId)
             // The element's full cleanup set also contains sibling bindings.
-            getCurrentContext().eventDisposers?.forEach(dispose => dispose())
+            getCurrentContext().eventDisposers?.forEach(runCleanup)
             throw error
           }
         }),
