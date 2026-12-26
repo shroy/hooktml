@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { registerHook, start, useChildren } from '../../index.browser.js'
+import { runCleanupFunctions, withHookContext } from '../core/hookContext.js'
 
 let runtime
 
@@ -387,4 +388,130 @@ it('only emits for the changed signal when a former parent loses a child', async
   expect(notify).not.toHaveBeenCalled()
   expect(items.value).toBe(original)
   expect(labels.value).toEqual([])
+})
+
+it('keeps cleaned signals frozen across a stopped removal and restart', async () => {
+  document.body.innerHTML = '<div><i demo-item></i></div>'
+  const root = document.body.firstElementChild
+  const a = root.firstElementChild
+  const b = a.cloneNode()
+  runtime = start()
+  const old = withHookContext(root, () => watch(root))
+  const original = old.items.value
+  runCleanupFunctions(root)
+  runCleanupFunctions(root)
+  runtime.stop()
+  root.remove()
+  document.body.append(root)
+  runtime = start()
+  const fresh = withHookContext(root, () => watch(root))
+  fresh.scan.mockClear()
+
+  root.append(b)
+  await Promise.resolve()
+  expect(fresh.items.value).toEqual([a, b])
+  a.remove()
+  await Promise.resolve()
+  expect(fresh.item.value).toBe(b)
+  expect(fresh.items.value).toEqual([b])
+  expect(fresh.notify).toHaveBeenCalledTimes(2)
+  expect.soft(old.notify).not.toHaveBeenCalled()
+  expect.soft(fresh.scan).toHaveBeenCalledTimes(2)
+  expect(old.items.value).toBe(original)
+  expect(old.item.value).toBe(a)
+})
+
+it('removes only the departing owner’s watchers on a shared root, including pending removals', async () => {
+  document.body.innerHTML = `
+    <div><i demo-item></i><i demo-item></i></div>
+    <aside use-watch-list></aside>
+    <aside use-watch-list></aside>`
+  const [root, first, second] = document.body.children
+  const mounted = new Map()
+  registerHook(function useWatchList(el) {
+    mounted.set(el, watch(root))
+  })
+  const standalone = watch(root)
+  runtime = start()
+  const old = mounted.get(first)
+  const sibling = mounted.get(second)
+  old.scan.mockClear()
+
+  root.firstElementChild.remove()
+  first.remove()
+  await Promise.resolve()
+  expect(sibling.items.value).toEqual([root.firstElementChild])
+  expect(standalone.items.value).toEqual([root.firstElementChild])
+  expect.soft(old.notify).not.toHaveBeenCalled()
+  expect.soft(old.scan).toHaveBeenCalledTimes(2)
+
+  document.body.append(first)
+  await Promise.resolve()
+  const fresh = mounted.get(first)
+  expect(fresh).not.toBe(old)
+  root.insertAdjacentHTML('beforeend', '<i demo-item></i>')
+  await Promise.resolve()
+  expect(fresh.notify).toHaveBeenCalledOnce()
+  expect(old.notify).not.toHaveBeenCalled()
+  expect(sibling.notify).toHaveBeenCalledTimes(2)
+  expect(standalone.notify).toHaveBeenCalledTimes(2)
+})
+
+it('preserves registration order across nested roots when one owner is cleaned mid-notification', async () => {
+  document.body.innerHTML = '<div><section><i demo-item></i></section></div>'
+  const outer = document.body.firstElementChild
+  const inner = outer.firstElementChild
+  const calls = []
+  runtime = start()
+  watch(outer).items.subscribe(() => {
+    calls.push('outer')
+    runCleanupFunctions(inner)
+  })
+  withHookContext(inner, () => watch(inner)).items.subscribe(() => calls.push('disposed'))
+  watch(inner).items.subscribe(() => calls.push('inner'))
+  watch(outer).items.subscribe(() => calls.push('last'))
+  inner.append(inner.firstElementChild.cloneNode())
+  await Promise.resolve()
+  expect(calls).toEqual(['outer', 'inner', 'last'])
+})
+
+it('keeps live watchers through stop alone and retires them on observed root removal', async () => {
+  document.body.innerHTML = '<div><i demo-item></i></div><aside></aside>'
+  const [root, owner] = document.body.children
+  runtime = start()
+  const owned = withHookContext(owner, () => watch(root))
+  const standalone = watch(root)
+
+  runtime.stop()
+  runtime.stop()
+  runtime = start()
+  root.append(root.firstElementChild.cloneNode())
+  await Promise.resolve()
+  expect(owned.notify).toHaveBeenCalledOnce()
+  expect(standalone.notify).toHaveBeenCalledOnce()
+
+  root.remove()
+  await Promise.resolve()
+  document.body.append(root)
+  await Promise.resolve()
+  const replacement = watch(root)
+  runCleanupFunctions(owner)
+  root.firstElementChild.remove()
+  await Promise.resolve()
+  expect(replacement.notify).toHaveBeenCalledOnce()
+  expect(owned.notify).toHaveBeenCalledOnce()
+  expect(standalone.notify).toHaveBeenCalledOnce()
+})
+
+it('skips later eager scans if an earlier subscriber already moved the affected child away', async () => {
+  document.body.innerHTML = '<div><i demo-item></i></div>'
+  const root = document.body.firstElementChild
+  const added = root.firstElementChild.cloneNode()
+  runtime = start()
+  watch(root).items.subscribe(() => added.remove())
+  const sibling = watch(root)
+  root.append(added)
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(sibling.notify).not.toHaveBeenCalled()
 })

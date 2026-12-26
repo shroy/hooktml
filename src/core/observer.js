@@ -1,6 +1,6 @@
 import { scanComponents, initializeComponents } from './scanComponents.js'
 import { lifecycleManager } from './initialization.js'
-import { runCleanupFunctions } from './hookContext.js'
+import { getCurrentContext, runCleanupFunctions } from './hookContext.js'
 import { isEmptyArray, isHTMLElement, isNonEmptyArray } from '../utils/type-guards.js'
 import { getConfig } from './config.js'
 import { tryCatch } from '../utils/try-catch.js'
@@ -59,11 +59,7 @@ const processMutation = (state, mutation, pendingRemovals) => {
       state.elements.delete(element)
     }
 
-    const cleanups = childrenCleanup.get(element)
-    if (cleanups) {
-      cleanups.forEach(cleanup => cleanup())
-      childrenCleanup.delete(element)
-    }
+    childrenWatchers.get(element)?.forEach(slot => slot.get(element).dispose())
   })
 
   // Collect all affected elements for children watchers
@@ -81,9 +77,8 @@ const processMutation = (state, mutation, pendingRemovals) => {
   // invalidate the scopes that could see children of its former parent.
   const parent = mutation.target
   if (removedElements.length && isHTMLElement(parent)) {
-    childrenWatchers.forEach(watcher => {
+    watchersFor(parent).forEach(watcher => {
       const root = watcher.element
-      if (!root.isConnected || !root.contains(parent)) return
       for (let node = parent; node !== root; node = node.parentElement) {
         if (node.hasAttribute(`use-${watcher.prefix}`)) return
       }
@@ -153,7 +148,7 @@ const createElementObserver = (root, delegate) => {
       const pendingRemovals = new Set()
       mutations.forEach(mutation => processMutation(state, mutation, pendingRemovals))
       pendingRemovals.forEach(watcher => {
-        if (childrenWatchers.has(watcher)) notifyChildrenWatcher(watcher, true)
+        notifyChildrenWatcher(watcher, true)
       })
     }
   })
@@ -330,15 +325,29 @@ const createHookTMLDelegate = () => {
 /**
  * @typedef {Object} ChildrenWatcher
  * @property {HTMLElement} element - The element being watched
+ * @property {WeakMap<HTMLElement, ChildrenWatcher>} slot - Registration in the root set
+ * @property {number} order - Registration order across nested roots
+ * @property {() => void} dispose - Remove this registration
  * @property {string} prefix - The prefix for child elements
  * @property {(removalOnly: boolean) => void} callback - Callback to execute when children change
  */
 
-/** @type {Set<ChildrenWatcher>} */
-const childrenWatchers = new Set()
+// The root and its owner can have different lifetimes. The owner's disposer
+// can hold a slot and its set, but neither should keep the watched DOM alive.
+/** @type {WeakMap<HTMLElement, Set<WeakMap<HTMLElement, ChildrenWatcher>>>} */
+const childrenWatchers = new WeakMap()
+let watcherOrder = 0
 
-/** @type {WeakMap<HTMLElement, (() => void)[]>} */
-const childrenCleanup = new WeakMap()
+// Look up only the affected path. Nested roots can register in either order.
+const watchersFor = (element, visited = new Set()) => {
+  const matches = []
+  if (!watcherOrder || !element.isConnected) return matches
+  for (let node = element; node && !visited.has(node); node = node.parentElement) {
+    visited.add(node)
+    childrenWatchers.get(node)?.forEach(slot => matches.push(slot.get(node)))
+  }
+  return matches.sort((a, b) => a.order - b.order)
+}
 
 /**
  * Registers a watcher for children changes on an element
@@ -347,15 +356,17 @@ const childrenCleanup = new WeakMap()
  * @param {(removalOnly: boolean) => void} callback - Callback to execute when children change
  */
 export const registerChildrenWatcher = (element, prefix, callback) => {
-  const watcher = { element, prefix, callback }
-  childrenWatchers.add(watcher)
-
-  const cleanup = () => {
-    childrenWatchers.delete(watcher)
+  const watchers = childrenWatchers.get(element) || new Set()
+  childrenWatchers.set(element, watchers)
+  const slot = new WeakMap()
+  const cleanups = getCurrentContext()?.cleanups
+  const dispose = () => {
+    watchers.delete(slot)
+    cleanups?.delete(dispose)
   }
-
-  const cleanups = childrenCleanup.get(element) || []
-  childrenCleanup.set(element, [...cleanups, cleanup])
+  slot.set(element, { element, prefix, callback, order: ++watcherOrder, dispose, slot })
+  watchers.add(slot)
+  cleanups?.add(dispose)
 }
 
 /**
@@ -364,19 +375,16 @@ export const registerChildrenWatcher = (element, prefix, callback) => {
  * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
  */
 const triggerChildrenWatchers = (elements, pendingRemovals) => {
-  const triggeredWatchers = new Set()
+  // A record can contain a whole subtree. Visit shared ancestors only once.
+  const visited = new Set()
 
   elements.forEach(element => {
-    childrenWatchers.forEach(watcher => {
-      // Check if this element is a descendant of or is the watched element
-      if (watcher.element === element || (watcher.element.isConnected && watcher.element.contains(element))) {
-        if (!triggeredWatchers.has(watcher)) {
-          triggeredWatchers.add(watcher)
-          // This normal pre-mount scan also covers earlier removals.
-          pendingRemovals.delete(watcher)
-          notifyChildrenWatcher(watcher, false)
-        }
-      }
+    watchersFor(element, visited).forEach(watcher => {
+      // An earlier subscriber can detach or move the affected element.
+      if (!element.isConnected || !watcher.element.contains(element)) return
+      // This normal pre-mount scan also covers earlier removals.
+      pendingRemovals.delete(watcher)
+      notifyChildrenWatcher(watcher, false)
     })
   })
 }
@@ -386,6 +394,8 @@ const triggerChildrenWatchers = (elements, pendingRemovals) => {
  * @param {boolean} removalOnly
  */
 const notifyChildrenWatcher = (watcher, removalOnly) => {
+  // Teardown can happen during an earlier callback or before a pending removal.
+  if (!childrenWatchers.get(watcher.element)?.has(watcher.slot)) return
   tryCatch({
     fn: () => watcher.callback(removalOnly),
     onError: (error) => {

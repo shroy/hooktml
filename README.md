@@ -1088,7 +1088,7 @@ children.label; // HTMLElement
 children.labels; // HTMLElement[]
 ```
 
-**Performance**: Zero overhead when no `signals` are specified - no DOM watching is enabled. Watchers are automatically removed when elements are destroyed.
+Without `signals`, `useChildren` takes a snapshot and registers no watcher. A reactive watcher created during hook or component setup stops updating its signals when that owner is torn down. Other owners watching the same element stay active. Removing the watched root while observation is active also retires its watchers, including standalone ones. Calling `stop()` alone pauses observation without tearing down owners.
 
 ### Chainable Hooks
 

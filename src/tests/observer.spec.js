@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createObserver } from '../core/observer'
+import { createObserver, registerChildrenWatcher } from '../core/observer'
 import * as initializationModule from '../core/initialization'
 import * as hookContextModule from '../core/hookContext'
 import * as hookRegistryModule from '../core/hookRegistry'
@@ -29,6 +29,18 @@ describe('DOM Observer', () => {
 
     // Create observer instance
     observer = createObserver()
+  })
+
+  it('ignores a detached root in a stale addition record after a missed removal', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const callback = vi.fn()
+    registerChildrenWatcher(root, 'demo', callback)
+    root.remove()
+    observer.start()
+    mockMutationObserver.callback([{ type: 'childList', addedNodes: [root], removedNodes: [] }])
+    expect(callback).not.toHaveBeenCalled()
+    observer.stop()
   })
 
   /**
