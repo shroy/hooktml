@@ -9,7 +9,7 @@ import { logger } from '../utils/logger.js'
 
 /**
  * Stack of active hook contexts
- * @type {Array<{element: HTMLElement, effectQueue: Function[], cleanups: Set<Function>}>}
+ * @type {Array<{element: HTMLElement, effectQueue: Function[], cleanups: Set<Function>, eventDisposers?: Function[]}>}
  */
 const hookContextStack = []
 

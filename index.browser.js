@@ -14,7 +14,7 @@ import { useText } from './src/hooks/useText.js'
 import { with as withEl } from './src/core/with.js'
 import { createObserver } from './src/core/observer.js'
 import { scanComponents, initializeComponents } from './src/core/scanComponents.js'
-import { scanDirectives } from './src/core/scanDirectives.js'
+import { beginDirectiveScan, scanDirectives } from './src/core/scanDirectives.js'
 import { getRegisteredComponentNames, registerComponent } from './src/core/registry.js'
 import { initConfig, getConfig } from './src/core/config.js'
 import { signal } from './src/core/signal.js'
@@ -50,8 +50,8 @@ const start = (options) => {
   observerRef.current = createObserver()
   observerRef.current.start()
 
-  // Initial scan
-  scan()
+  // Finish startup without retrying failed observer setups.
+  scanDOM()
 
   // Log completion message
   logger.log('Initialization complete')
@@ -71,14 +71,16 @@ const start = (options) => {
  * Scans the DOM for new components and hooks and initializes them
  * @returns {Array<Object>} Initialized component instances
  */
-const scan = () => {
+const scan = () => scanDOM(beginDirectiveScan())
+
+const scanDOM = (retryId) => {
   // Scan for components
   logger.log('Manual scan triggered')
   const components = scanComponents()
   const instances = initializeComponents(components)
 
   // Scan for directives
-  scanDirectives()
+  scanDirectives(retryId)
 
   logger.log(`Manual scan complete, initialized ${instances.length} new component(s)`)
   return instances

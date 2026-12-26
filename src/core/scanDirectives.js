@@ -4,10 +4,17 @@ import { isHTMLElement, isNotNil, isFunction, isEmptyArray } from '../utils/type
 import { tryCatch } from '../utils/try-catch.js'
 import { extractHookProps } from '../utils/props.js'
 import { lifecycleManager } from './initialization.js'
-import { withHookContext } from './hookContext.js'
+import { getCurrentContext, withHookContext } from './hookContext.js'
 import { logger } from '../utils/logger.js'
 import { getConfig } from './config.js'
 import { storeHookInstance } from './hookInstanceRegistry.js'
+
+// Only an explicit scan outside setup can retry failed hooks on this mount.
+let scanId = 0
+
+export const beginDirectiveScan = () => {
+  if (!getCurrentContext()) return ++scanId
+}
 
 /**
  * Creates a combined selector for all registered hooks
@@ -49,8 +56,9 @@ const getHookAttributesFromElement = (element, prefix = '', attributeName) => {
  * Processes the hooks on an element or a single newly added directive
  * @param {HTMLElement} element - The DOM element to process
  * @param {string} [attributeName] - Newly added directive attribute
+ * @param {number} [retryId] - Only supplied for an explicit top-level scan
  */
-export const processElementHooks = (element, attributeName) => {
+export const processElementHooks = (element, attributeName, retryId) => {
   const { formattedPrefix } = getConfig()
   const hookAttributes = getHookAttributesFromElement(element, formattedPrefix, attributeName)
 
@@ -61,7 +69,9 @@ export const processElementHooks = (element, attributeName) => {
     // Properly capitalize the hook name (e.g., "teardown" -> "useTeardown")
     // Must use exact case to match registered hook
     const hookName = kebabToCamel(name)
-    if (lifecycleManager.isDirectiveInitialized(element, hookName)) return
+    const { stateManager } = lifecycleManager
+    if (stateManager.isDirectiveInitialized(element, hookName) ||
+        stateManager.shouldSkipFailedDirective(element, hookName, retryId)) return
 
     logger.log(`Looking for hook "${hookName}" from attribute "${originalName}"`)
 
@@ -77,47 +87,28 @@ export const processElementHooks = (element, attributeName) => {
         logger.log(`Passing props to hook "${hookName}":`, props)
       }
 
-      // Call the hook and store any teardown function it returns
-      const resultRef = { current: undefined }
-
-      tryCatch({
-        fn: () => {
-          logger.log(`Calling hook function for "${hookName}" with hook context`)
-
-          // Execute the hook function within a hook context to support useEffect
-          resultRef.current = withHookContext(element, () => {
-            // Setup can call scan() synchronously, even when it returns nothing.
-            const { stateManager } = lifecycleManager
-            stateManager.markDirectiveInitialized(element, hookName)
-            try {
-              const instance = hookFn(element, props)
-              storeHookInstance(element, hookName, instance)
-              return instance
-            } catch (error) {
-              // Roll back before withHookContext catches the setup error.
-              stateManager.clearDirectiveInitialized(element, hookName)
-              throw error
-            }
-          })
-
-          logger.log(`Hook "${hookName}" returned:`, resultRef.current, typeof resultRef.current)
-        },
+      const result = tryCatch({
+        fn: () => withHookContext(element, () => {
+          // Guard synchronous reentry before setup, including hooks returning nothing.
+          stateManager.markDirectiveInitialized(element, hookName)
+          try {
+            const instance = hookFn(element, props)
+            storeHookInstance(element, hookName, instance)
+            return instance
+          } catch (error) {
+            stateManager.markDirectiveFailed(element, hookName, scanId)
+            // The element's full cleanup set also contains sibling bindings.
+            getCurrentContext().eventDisposers?.forEach(dispose => dispose())
+            throw error
+          }
+        }),
         onError: (error) => {
           logger.error(`Error applying hook "${hookName}":`, error)
         }
       })
 
-      // If the hook returned a function, store it as a teardown function
-      if (isFunction(resultRef.current)) {
-        logger.log(`Storing teardown function for hook "${hookName}" on element:`, element)
-
-        lifecycleManager.registerDirective(element, resultRef.current, hookName)
-
-        // Verify teardown was stored
-        const verifyTeardowns = lifecycleManager.hasRegistration(element)
-        logger.log(`✅ Verified teardown is registered: ${verifyTeardowns}`)
-      } else {
-        logger.log(`Hook "${hookName}" did not return a teardown function`)
+      if (isFunction(result)) {
+        lifecycleManager.registerDirective(element, result, hookName)
       }
     } else if (!attributeName) {
       logger.warn(`Unknown hook "${hookName}" requested on element:`, element)
@@ -127,9 +118,10 @@ export const processElementHooks = (element, attributeName) => {
 
 /**
  * Scans the DOM for elements with use-* attributes and applies registered hooks
+ * @param {number} [retryId] - Explicit scan allowed to retry earlier failures
  * @returns {number} The number of processed elements
  */
-export const scanDirectives = () => {
+export const scanDirectives = (retryId) => {
   const hooks = getRegisteredHooks()
   const hookNames = Array.from(hooks.keys())
   const { formattedPrefix } = getConfig()
@@ -151,8 +143,7 @@ export const scanDirectives = () => {
 
   logger.log(`Found ${elements.length} element(s) with hook directives`)
 
-  // Process each element by applying registered hooks
-  elements.forEach(element => processElementHooks(element))
+  elements.forEach(element => processElementHooks(element, undefined, retryId))
 
   return elements.length
 } 

@@ -9,7 +9,7 @@ import { getRegisteredComponentNames } from './registry.js'
 import { camelToKebab } from '../utils/strings.js'
 import { processElementHooks } from './scanDirectives.js'
 import { logger } from '../utils/logger.js'
-import { clearHookInstances, hasHookInstances } from './hookInstanceRegistry.js'
+import { clearHookInstances } from './hookInstanceRegistry.js'
 
 /**
  * @typedef {Object} ElementObserverDelegate
@@ -54,7 +54,7 @@ const processMutation = (state, mutation, pendingRemovals) => {
   // Clean up removed elements
   removedElements.forEach(element => {
     // A synchronous scan can mount directives before the observer sees the insertion.
-    if (state.elements.has(element) || hasHookInstances(element)) {
+    if (state.elements.has(element) || lifecycleManager.stateManager.hasDirectiveState(element)) {
       state.delegate.removeElement(element)
       state.elements.delete(element)
     }

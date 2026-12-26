@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { registerComponent, registerHook, scan, start, useEvents } from '../../index.browser.js'
+import { clearHookRegistry } from '../core/hookRegistry.js'
 import { initConfig } from '../core/config.js'
 import { lifecycleManager } from '../core/initialization.js'
 import { expectLoggedError } from './setup.js'
@@ -11,6 +12,7 @@ afterEach(async () => {
   await Promise.resolve()
   runtime?.stop()
   runtime = undefined
+  clearHookRegistry()
   initConfig()
 })
 
@@ -183,4 +185,142 @@ it('does not loop when a failed late directive writes its own attribute', async 
   expect(attempts).toBe(1)
   runtime.scan()
   expect(attempts).toBe(2)
+})
+
+it('blocks automatic retries after a failed directive removes and re-adds its attribute', async () => {
+  const error = new Error('toggle failed')
+  const other = vi.fn()
+  let attempts = 0
+  let fail = true
+  registerHook(function useAnchor() {})
+  registerHook(function useToggle(el) {
+    attempts++
+    // Bound the reproduction so a regression cannot hang the test process.
+    if (attempts <= 3) {
+      el.removeAttribute('use-toggle')
+      el.setAttribute('use-toggle', '')
+    }
+    if (fail) throw error
+  })
+  registerHook(function useOther() {
+    other()
+  })
+  document.body.innerHTML = '<div use-anchor></div>'
+  const el = document.body.firstElementChild
+  runtime = start()
+  el.setAttribute('use-toggle', '')
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+  expectLoggedError('Error in withHookContext:', error)
+  expect(attempts).toBe(1)
+
+  el.setAttribute('use-other', '')
+  for (let i = 0; i < 2; i++) {
+    el.removeAttribute('use-toggle')
+    el.setAttribute('use-toggle', String(i))
+    await Promise.resolve()
+  }
+  expect(other).toHaveBeenCalledOnce()
+  expect(attempts).toBe(1)
+
+  // Scanning just the siblings must not re-enable automatic retries.
+  el.removeAttribute('use-toggle')
+  runtime.scan()
+  el.setAttribute('use-toggle', '')
+  await Promise.resolve()
+  expect(attempts).toBe(1)
+
+  runtime.scan()
+  expectLoggedError('Error in withHookContext:', error)
+  await Promise.resolve()
+  expect(attempts).toBe(2)
+  el.remove()
+  await Promise.resolve()
+  fail = false
+  document.body.append(el)
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(attempts).toBe(3)
+  expect(other).toHaveBeenCalledTimes(2)
+})
+
+it.each(['start', 'scan'])('defers a failed sibling in a nested %s pass until an explicit retry', pass => {
+  const error = new Error('nested failure')
+  const attempt = vi.fn().mockImplementationOnce(() => { throw error })
+  registerHook(function useReenter() {
+    scan()
+  })
+  registerHook(function useFallible() {
+    attempt()
+  })
+  document.body.innerHTML = '<div use-reenter use-fallible></div>'
+  if (pass === 'start') runtime = start()
+  else scan()
+  expectLoggedError('Error in withHookContext:', error)
+  expect(attempt).toHaveBeenCalledOnce()
+  scan()
+  expect(attempt).toHaveBeenCalledTimes(2)
+})
+
+it('disposes only the failed setup’s events before retrying', async () => {
+  const error = new Error('listener failure')
+  const fragile = vi.fn()
+  const stable = vi.fn()
+  const nested = vi.fn()
+  let attempts = 0
+  registerHook(function useStable(el) {
+    useEvents(el, { click: stable })
+  })
+  registerHook(function useFragile(el) {
+    useEvents(el, { click: fragile })
+    if (++attempts === 1) {
+      scan()
+      throw error
+    }
+  })
+  registerHook(function useInner(el) {
+    useEvents(el, { click: nested })
+  })
+  runtime = start()
+  document.body.innerHTML = '<button use-stable use-fragile use-inner></button>'
+  const el = document.body.firstElementChild
+  runtime.scan()
+  expectLoggedError('Error in withHookContext:', error)
+  el.click()
+  expect(fragile).not.toHaveBeenCalled()
+  expect(stable).toHaveBeenCalledOnce()
+  expect(nested).toHaveBeenCalledOnce()
+  stable.mockClear()
+  nested.mockClear()
+
+  runtime.scan()
+  el.click()
+  expect(attempts).toBe(2)
+  expect(fragile).toHaveBeenCalledOnce()
+  expect(stable).toHaveBeenCalledOnce()
+  expect(nested).toHaveBeenCalledOnce()
+  await Promise.resolve()
+  el.remove()
+  await Promise.resolve()
+  el.click()
+  expect(fragile).toHaveBeenCalledOnce()
+  expect(stable).toHaveBeenCalledOnce()
+  expect(nested).toHaveBeenCalledOnce()
+})
+
+it('forgets a failed scan on removal even before the observer tracks the element', async () => {
+  const error = new Error('early failure')
+  const attempt = vi.fn().mockImplementationOnce(() => { throw error })
+  registerHook(function useEarly() {
+    attempt()
+  })
+  runtime = start()
+  document.body.innerHTML = '<button use-early></button>'
+  const el = document.body.firstElementChild
+  runtime.scan()
+  expectLoggedError('Error in withHookContext:', error)
+  el.remove()
+  await Promise.resolve()
+  document.body.append(el)
+  await Promise.resolve()
+  expect(attempt).toHaveBeenCalledTimes(2)
 })

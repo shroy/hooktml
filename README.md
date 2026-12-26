@@ -398,6 +398,8 @@ useFocusRing(el, {}) // — no props
 
 Each named hook initializes once per element per mount. Calling `scan()` again preserves that setup even if the hook returns nothing. Adding another directive to a mounted element initializes the new hook independently. After the observer processes removal, reinserting the element starts a new mount.
 
+If directive setup throws, HookTML removes the `useEvents` listeners created by that attempt. A later top-level `scan()` or a new mount can retry the hook. Attribute changes and nested scans do not retry a failed setup.
+
 Listeners registered with `useEvents` during hook or component initialization are removed on teardown, including listeners on `window` and `document`. Call the returned disposer for early cleanup or when binding outside a hook or component. It stops reactive updates too and is safe to call more than once.
 
 Return a disposer for resources you manage yourself, such as timers. An effect’s own cleanup runs before its next setup and at teardown.
