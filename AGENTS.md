@@ -6,7 +6,7 @@ HookTML is a JavaScript library for adding interactive behavior to HTML without 
 
 - **HTML is the source of truth.** You never generate markup from JS. You enhance existing HTML with behaviors.
 - **Hooks are the primary abstraction.** Default to hooks — keep them generalized and reusable. Only reach for a component when you need coordinated behavior across multiple elements or are grouping several hooks. This is the opposite of React, where components come first.
-- **Components and hooks attach to existing elements.** Signals update effects without rerendering. The observer discovers inserted elements and runs teardown on removal. Return a disposer from hooks that attach listeners. In 0.7.0, a hook returning nothing can run again during startup or a rescan.
+- **Components and hooks attach to existing elements.** Signals update effects without rerendering. The observer discovers inserted elements and runs teardown on removal. Each named directive initializes once per element per mount, even when it returns nothing. Return a disposer for resources you manage yourself.
 - **Signals update the DOM directly** via effects — there is no diffing or reconciliation.
 
 ## Critical Differences from React
@@ -98,7 +98,7 @@ useEvents(el, { click: handler });
 useChildren(el, "prefix");
 ```
 
-When passed an array, value functions receive `(element, index)`. Event handlers receive `(event, index)`. Return the disposer from `useEvents` or call it in your teardown.
+When passed an array, value functions receive `(element, index)`. Event handlers receive `(event, index)`. During hook or component initialization, `useEvents` registers cleanup automatically. Use the returned disposer for early cleanup or outside a hook or component.
 
 ## Chainable API
 

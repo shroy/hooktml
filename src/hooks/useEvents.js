@@ -104,12 +104,17 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
 
   // A reactive update replaces listeners. Disposal ends the whole binding.
   const cancel = isNonEmptyArray(allDeps) ? queueEffect(updateEventListeners, allDeps) : undefined
-  const cleanups = getCurrentContext()?.cleanups
+  const context = getCurrentContext()
+  const cleanups = context?.cleanups
   const dispose = createDisposer(() => {
     cleanups?.delete(dispose)
     removeEventListeners()
     cancel?.()
   })
-  cleanups?.add(dispose)
+  if (context) {
+    cleanups.add(dispose)
+    context.eventDisposers ??= []
+    context.eventDisposers.push(dispose)
+  }
   return dispose
 }

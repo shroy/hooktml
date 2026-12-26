@@ -53,7 +53,8 @@ const processMutation = (state, mutation, pendingRemovals) => {
 
   // Clean up removed elements
   removedElements.forEach(element => {
-    if (state.elements.has(element)) {
+    // A synchronous scan can mount directives before the observer sees the insertion.
+    if (state.elements.has(element) || lifecycleManager.stateManager.hasDirectiveState(element)) {
       state.delegate.removeElement(element)
       state.elements.delete(element)
     }
@@ -94,6 +95,14 @@ const processMutation = (state, mutation, pendingRemovals) => {
   const affectedElements = [...removedElements, ...addedElements]
   if (isNonEmptyArray(affectedElements)) {
     triggerChildrenWatchers(affectedElements, pendingRemovals)
+  }
+
+  // Refresh skips existing matches. Only a new attribute can add a directive
+  // here. A setup that writes its own value and throws must not retry in a loop.
+  const { target, attributeName, oldValue } = mutation
+  if (attributeName && oldValue === null && state.elements.has(target) && target.isConnected &&
+      attributeName.startsWith(`${getConfig().formattedPrefix}use-`)) {
+    processElementHooks(target, attributeName)
   }
 
   // Refresh to handle added nodes and attribute changes
@@ -152,6 +161,7 @@ const createElementObserver = (root, delegate) => {
   const observe = () =>
     mutationObserver.observe(root, {
       attributes: true,
+      attributeOldValue: true,
       childList: true,
       subtree: true
     })

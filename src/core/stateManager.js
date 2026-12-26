@@ -31,6 +31,7 @@ import { isHTMLElement } from '../utils/type-guards.js'
 
 /**
  * @typedef {Object} ElementState
+ * @property {Map<string, number>} [failures] - Last failed scan per directive
  * @property {boolean} initialized - Whether the element has been initialized
  * @property {string[]} initializedDirectives - Names of directives that have been initialized
  */
@@ -74,6 +75,26 @@ export class StateManager {
     if (!state.initializedDirectives.includes(directiveName)) {
       state.initializedDirectives.push(directiveName)
     }
+  }
+
+  hasDirectiveState(element) {
+    const state = this.stateRegistry.get(element)
+    return Boolean(state?.initializedDirectives.length || state?.failures)
+  }
+
+  /** A failed setup can retry on a later scan or a new mount. */
+  markDirectiveFailed(element, name, scan) {
+    const state = this.getOrCreateState(element)
+    const names = state.initializedDirectives
+    const index = names.indexOf(name)
+    if (index !== -1) names.splice(index, 1)
+    state.failures ??= new Map()
+    state.failures.set(name, scan)
+  }
+
+  shouldSkipFailedDirective(element, name, retryId) {
+    const failedAt = this.stateRegistry.get(element)?.failures?.get(name)
+    return failedAt !== undefined && (retryId === undefined || failedAt === retryId)
   }
 
   /**
