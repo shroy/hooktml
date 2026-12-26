@@ -26,12 +26,10 @@ import { clearHookInstances } from './hookInstanceRegistry.js'
  * @property {boolean} started - Whether observation is active
  */
 
-/**
- * Checks if a node is an element node
- * @param {Node} node - The node to check
- * @returns {boolean} - Whether the node is an element node
- */
-const isElementNode = (node) => node.nodeType === Node.ELEMENT_NODE
+/** Collect each affected HTML element and its descendants in DOM order. */
+const mutationElements = nodes => Array.from(nodes || [])
+  .filter(isHTMLElement)
+  .flatMap(element => [element, ...Array.from(element.getElementsByTagName('*')).filter(isHTMLElement)])
 
 /**
  * Processes a mutation record
@@ -40,16 +38,7 @@ const isElementNode = (node) => node.nodeType === Node.ELEMENT_NODE
  * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
  */
 const processMutation = (state, mutation, pendingRemovals) => {
-  // Handle removed nodes
-  const removedNodes = mutation.removedNodes || []
-  const removedElements = Array.from(removedNodes)
-    .filter(node => isHTMLElement(node) && isElementNode(node))
-    .flatMap(node => {
-      const element = /** @type {HTMLElement} */ (node)
-      const descendants = Array.from(element.getElementsByTagName('*'))
-        .filter(isHTMLElement)
-      return [element, ...descendants]
-    })
+  const removedElements = mutationElements(mutation.removedNodes)
 
   // Clean up removed elements
   removedElements.forEach(element => {
@@ -62,16 +51,7 @@ const processMutation = (state, mutation, pendingRemovals) => {
     childrenWatchers.get(element)?.forEach(slot => slot.get(element).dispose())
   })
 
-  // Collect all affected elements for children watchers
-  const addedNodes = mutation.addedNodes || []
-  const addedElements = Array.from(addedNodes)
-    .filter(node => isHTMLElement(node) && isElementNode(node))
-    .flatMap(node => {
-      const element = /** @type {HTMLElement} */ (node)
-      const descendants = Array.from(element.getElementsByTagName('*'))
-        .filter(isHTMLElement)
-      return [element, ...descendants]
-    })
+  const addedElements = mutationElements(mutation.addedNodes)
 
   // A detached child can no longer identify its former ancestors. Only
   // invalidate the scopes that could see children of its former parent.
@@ -375,18 +355,22 @@ export const registerChildrenWatcher = (element, prefix, callback) => {
  * @param {Set<ChildrenWatcher>} pendingRemovals - Watchers awaiting a former-parent scan
  */
 const triggerChildrenWatchers = (elements, pendingRemovals) => {
-  // A record can contain a whole subtree. Visit shared ancestors only once.
   const visited = new Set()
-
-  elements.forEach(element => {
-    watchersFor(element, visited).forEach(watcher => {
-      // An earlier subscriber can detach or move the affected element.
-      if (!element.isConnected || !watcher.element.contains(element)) return
-      // This normal pre-mount scan also covers earlier removals.
+  const triggered = new Set()
+  for (const element of elements) {
+    let order = 0
+    while (order < watcherOrder) {
+      const watcher = watchersFor(element, visited).find(w => w.order > order && !triggered.has(w))
+      if (!watcher) break
+      order = watcher.order
+      triggered.add(watcher)
       pendingRemovals.delete(watcher)
       notifyChildrenWatcher(watcher, false)
-    })
-  })
+      // A subscriber can move any ancestor or register a later watcher.
+      // Resume in registration order on the current path before mounting.
+      visited.clear()
+    }
+  }
 }
 
 /**

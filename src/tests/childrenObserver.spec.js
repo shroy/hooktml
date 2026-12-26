@@ -515,3 +515,66 @@ it('skips later eager scans if an earlier subscriber already moved the affected 
   await Promise.resolve()
   expect(sibling.notify).not.toHaveBeenCalled()
 })
+
+it.each(['source', 'destination'])('preserves the first mount position after a subscriber moves a child (%s first)', async first => {
+  document.body.innerHTML = '<div><i demo-item></i></div><div><i demo-item></i></div>'
+  const [left, right] = document.body.children
+  const a = left.firstElementChild
+  const b = right.firstElementChild
+  const roots = first === 'source' ? [left, right] : [right, left]
+  for (const root of roots) lists.set(root, watch(root))
+  const source = lists.get(left)
+  const destination = lists.get(right)
+  const child = a.cloneNode()
+  child.setAttribute('use-record-index', '')
+  source.items.subscribe(() => {
+    if (child.parentElement === left) right.append(child)
+  })
+  registerHook(function useRecordIndex(el) {
+    const position = lists.get(el.parentElement).items.value.indexOf(el) + 1
+    el.dataset.initialPosition ??= String(position)
+    el.textContent = String(position)
+    return () => {}
+  })
+  runtime = start()
+  left.append(child)
+  await Promise.resolve()
+  await Promise.resolve()
+
+  // The original ordered iteration never revisited an earlier registration.
+  expect(child.dataset.initialPosition).toBe(first === 'source' ? '2' : '0')
+  expect(child.textContent).toBe('2')
+  expect(source.items.value).toEqual([a])
+  expect(destination.items.value).toEqual([b, child])
+  expect(destination.notify).toHaveBeenCalledTimes(first === 'source' ? 3 : 2)
+})
+
+it('continues in registration order when a subscriber moves an ancestor and adds a watcher', async () => {
+  document.body.innerHTML = `
+    <main>
+      <div><section><i demo-item></i></section></div>
+      <div><i demo-item></i></div>
+    </main>`
+  const outer = document.body.firstElementChild
+  const [left, right] = outer.children
+  const section = left.firstElementChild
+  const calls = []
+  runtime = start()
+  const source = watch(left)
+  const destination = watch(right)
+  const common = watch(outer)
+  source.items.subscribe(() => {
+    calls.push('source')
+    if (section.parentElement !== left) return
+    right.append(section)
+    watch(right).items.subscribe(() => calls.push('late'))
+  })
+  destination.items.subscribe(() => calls.push('destination'))
+  common.items.subscribe(() => calls.push('common'))
+  section.append(section.firstElementChild.cloneNode())
+  await Promise.resolve()
+  expect(calls).toEqual(['source', 'destination', 'common', 'late'])
+  await Promise.resolve()
+  expect(destination.items.value).toEqual(useChildren(right, 'demo').items)
+  expect(source.items.value).toEqual([])
+})
