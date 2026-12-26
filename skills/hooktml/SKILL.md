@@ -12,7 +12,7 @@ HookTML is NOT React. It enhances existing HTML with behavior — no JSX, no vir
 
 1. **Hooks first, components second.** Default to writing hooks. Keep them generalized and reusable. Only create a component when you need very specific coordinated behavior across multiple elements, or when a component is essentially a group of hooks. This keeps HTML lean — unlike React, hooks are the primary unit of abstraction.
 2. **Never generate HTML from JS.** Components receive a DOM element (`el`) and attach behavior. They never return markup.
-3. **Components and hooks attach to existing elements.** Signals update effects without rerendering. The observer discovers inserted elements and runs teardown on removal. Return a disposer from hooks that attach listeners. In 0.7.0, a hook returning nothing can run again during startup or a rescan.
+3. **Components and hooks attach to existing elements.** Signals update effects without rerendering. The observer discovers inserted elements and runs teardown on removal. Each named directive initializes once per element per mount, even when it returns nothing. Return a disposer for resources you manage yourself.
 4. **Use `signal()`, not `useState`.** Signals are standalone reactive primitives. Write with `.value =`, read with `.value`.
 5. **Children are attribute-based.** In a component named `Dialog`, child elements have attributes like `dialog-header`, `dialog-close`. Access them via `props.children.header`, `props.children.close`.
 6. **Hooks bind via `use-*` attributes.** `use-tooltip="text"` calls `useTooltip(el, { value: "text" })`. Additional props come from matching prefixed attributes (`tooltip-placement="top"` → `props.placement`).
@@ -100,7 +100,7 @@ withEl(el)
   .useAttributes({ 'aria-expanded': isOpen });
 ```
 
-The chain returns itself from every method — there is no `.cleanup()` terminator. Use standalone `useEvents` when you need the disposer. Return it from your hook to avoid duplicate registration on rescans. Bindings created during hook or component initialization are removed on teardown. Call the disposer for early or outside-context cleanup. It also stops reactive updates and is safe to call repeatedly.
+The chain returns itself from every method — there is no `.cleanup()` terminator. Use standalone `useEvents` when you need the disposer. Bindings created during hook or component initialization are removed on teardown. Call the disposer for early or outside-context cleanup. It also stops reactive updates and is safe to call repeatedly.
 
 ### What NOT to do
 

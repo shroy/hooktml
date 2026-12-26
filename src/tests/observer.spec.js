@@ -40,6 +40,7 @@ describe('DOM Observer', () => {
     expect(MutationObserver).toHaveBeenCalled()
     expect(mockMutationObserver.observe).toHaveBeenCalledWith(document.documentElement, {
       attributes: true,
+      attributeOldValue: true,
       childList: true,
       subtree: true
     })

@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { registerHook, signal, start, useChildren, useEvents } from '../../index.browser.js'
 
-// Reproduced on 0.7.0. Remove .fails as each behavior is fixed.
-// An unexpected pass fails verification.
 let runtime
 
 afterEach(async () => {
@@ -12,7 +10,7 @@ afterEach(async () => {
   runtime = undefined
 })
 
-it.fails('initializes a void hook once per mount across startup and rescans', async () => {
+it('initializes a void hook once per mount across startup and rescans', async () => {
   const mounted = vi.fn()
   registerHook(function useProbe(el) {
     mounted(el)
@@ -21,6 +19,7 @@ it.fails('initializes a void hook once per mount across startup and rescans', as
   const el = document.body.firstElementChild
   runtime = start()
   expect(mounted).toHaveBeenCalledTimes(1)
+  runtime.scan()
   runtime.scan()
   expect(mounted).toHaveBeenCalledTimes(1)
 
@@ -40,7 +39,6 @@ it('disposes local and external listeners and subscriptions on removal', async (
   registerHook(function useListen(el) {
     useEvents(el, { click })
     useEvents(window, { ping: handler })
-    return () => {} // Isolate listener cleanup from duplicate void-hook registration.
   })
   document.body.innerHTML = '<button use-listen></button>'
   const el = document.body.firstElementChild

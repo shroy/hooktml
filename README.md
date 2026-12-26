@@ -396,18 +396,15 @@ useFocusRing(el, {}) // — no props
 
 ### Hook Lifecycle
 
-Hooks are:
-1. Initialized when the element appears in the DOM
-2. Preserved across rescans when they return a disposer
-3. Cleaned up when the element is removed
+Each named hook initializes once per element per mount. Calling `scan()` again preserves that setup even if the hook returns nothing. Adding another directive to a mounted element initializes the new hook independently. After the observer processes removal, reinserting the element starts a new mount.
 
 Listeners registered with `useEvents` during hook or component initialization are removed on teardown, including listeners on `window` and `document`. Call the returned disposer for early cleanup or when binding outside a hook or component. It stops reactive updates too and is safe to call more than once.
 
-Keep returning a disposer from your hook. A hook returning nothing can run more than once during startup or rescanning. An effect’s own cleanup runs before its next setup and at teardown.
+Return a disposer for resources you manage yourself, such as timers. An effect’s own cleanup runs before its next setup and at teardown.
 
 ```js
 function useDismiss(el) {
-  return useEvents(document, {
+  useEvents(document, {
     keydown(event) {
       if (event.key === 'Escape') el.hidden = true;
     }
@@ -883,7 +880,7 @@ function useCount(el) {
   useEffect(() => {
     el.textContent = String(count.value);
   }, [count]);
-  return useEvents(el, { click: () => count.value++ });
+  useEvents(el, { click: () => count.value++ });
 }
 
 registerHook(useCount);

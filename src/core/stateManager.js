@@ -76,6 +76,13 @@ export class StateManager {
     }
   }
 
+  /** Remove only the failed directive so a later scan can retry it. */
+  clearDirectiveInitialized(element, directiveName) {
+    const names = this.getInitializedDirectives(element)
+    const index = names.indexOf(directiveName)
+    if (index !== -1) names.splice(index, 1)
+  }
+
   /**
    * Checks if an element is initialized
    * @param {HTMLElement} element - The DOM element
