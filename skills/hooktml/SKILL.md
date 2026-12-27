@@ -81,7 +81,7 @@ Note: `useEffect` only works inside a hook/component context. It will warn and n
 
 **Utility hooks**
 
-Use a single HTMLElement for `useText` and `useChildren`. The other four utilities below also accept arrays.
+Use a single HTMLElement for `useText` and `useChildren`. The other four utilities below also accept arrays. Reactive `useChildren` watchers created during setup stop updating on owner teardown. Read the fresh signals on remount.
 ```js
 useClasses(buttons, { active: (btn, i) => i === selected.value }, [selected]);
 useAttributes(el, { 'aria-expanded': isOpen });

@@ -25,9 +25,7 @@ import { logger } from './src/utils/logger.js'
  * Observer instance for DOM mutations
  * @type {Object}
  */
-const observerRef = {
-  current: null
-}
+let observer = null
 
 /**
  * Starts the HookTML runtime (browser version - no auto-registration)
@@ -47,8 +45,8 @@ const start = (options) => {
   }
 
   // Create and start the observer
-  observerRef.current = createObserver()
-  observerRef.current.start()
+  observer = createObserver()
+  observer.start()
 
   // Finish startup without retrying failed observer setups.
   scanDOM()
@@ -60,7 +58,11 @@ const start = (options) => {
   return {
     config: getConfig(),
     scan,
-    stop: () => observerRef.current?.stop(),
+    stop: () => {
+      observer?.stop()
+      // A stopped observer can no longer see its tracked elements leave the DOM.
+      observer = null
+    },
     components: getRegisteredComponentNames,
     hooks: getRegisteredHooks,
     chainableHooks: getRegisteredChainableHooks
