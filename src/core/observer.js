@@ -24,6 +24,7 @@ import { clearHookInstances } from './hookInstanceRegistry.js'
  * @property {ElementObserverDelegate} delegate - Delegate for element matching/processing
  * @property {Set<HTMLElement>} elements - Set of currently tracked elements
  * @property {boolean} started - Whether observation is active
+ * @property {() => void} stop - Disconnect and discard pending mutations
  */
 
 /** Collect each affected HTML element and its descendants in DOM order. */
@@ -87,21 +88,22 @@ const processMutation = (state, mutation, pendingRemovals) => {
 /**
  * Refreshes the element tracking
  * @param {MutableObserverState} state - Observer state
+ * @param {boolean} startup - Scan all matches and leave removals to mutation delivery
  */
-const refresh = (state) => {
+const refresh = (state, startup = false) => {
   if (!state.started) return
 
   const matched = new Set(state.delegate.matchElements(state.root))
 
   // Remove elements that no longer match
-  const elementsToRemove = Array.from(state.elements).filter(el => !matched.has(el))
+  const elementsToRemove = startup ? [] : Array.from(state.elements).filter(el => !matched.has(el))
   elementsToRemove.forEach(element => {
     state.delegate.removeElement(element)
     state.elements.delete(element)
   })
 
   // Add new elements
-  const elementsToAdd = Array.from(matched).filter(el => !state.elements.has(el))
+  const elementsToAdd = startup ? matched : Array.from(matched).filter(el => !state.elements.has(el))
   elementsToAdd.forEach(element => {
     state.delegate.addElement(element)
     state.elements.add(element)
@@ -112,7 +114,7 @@ const refresh = (state) => {
  * Creates an element observer with StimulusJS-style element tracking
  * @param {Element} root - Root element to observe
  * @param {ElementObserverDelegate} delegate - Delegate for element operations
- * @returns {Object} Observer instance with control methods
+ * @returns {MutableObserverState} Active observer
  */
 const createElementObserver = (root, delegate) => {
   /** @type {MutableObserverState} */
@@ -120,7 +122,12 @@ const createElementObserver = (root, delegate) => {
     root,
     delegate,
     elements: new Set(),
-    started: false
+    started: true,
+    stop() {
+      // disconnect() also discards undelivered records.
+      mutationObserver.disconnect()
+      state.started = false
+    }
   }
 
   const mutationObserver = new MutationObserver((mutations) => {
@@ -133,49 +140,14 @@ const createElementObserver = (root, delegate) => {
     }
   })
 
-  const observe = () =>
-    mutationObserver.observe(root, {
-      attributes: true,
-      attributeOldValue: true,
-      childList: true,
-      subtree: true
-    })
+  mutationObserver.observe(root, {
+    attributes: true,
+    attributeOldValue: true,
+    childList: true,
+    subtree: true
+  })
 
-  const disconnect = () => mutationObserver.disconnect()
-
-  const start = () => {
-    if (!state.started) {
-      state.started = true
-      observe()
-      refresh(state)
-    }
-  }
-
-  const stop = () => {
-    if (state.started) {
-      if (mutationObserver.takeRecords) {
-        mutationObserver.takeRecords()
-      }
-      disconnect()
-      state.started = false
-    }
-  }
-
-  const pause = (callback) => {
-    if (state.started) {
-      disconnect()
-      state.started = false
-    }
-
-    callback()
-
-    if (!state.started) {
-      observe()
-      state.started = true
-    }
-  }
-
-  return { start, stop, pause, refresh: () => refresh(state) }
+  return state
 }
 
 /**
@@ -395,18 +367,39 @@ const notifyChildrenWatcher = (watcher, removalOnly) => {
  * @returns {Object} Observer instance with start/stop methods
  */
 export const createObserver = () => {
-  const delegate = createHookTMLDelegate()
-  const elementObserver = createElementObserver(document.documentElement, delegate)
-
-  const start = () => {
-    elementObserver.start()
-    logger.log('DOM observation started')
-  }
+  let elementObserver
+  let generation = 0
 
   const stop = () => {
-    elementObserver.stop()
+    elementObserver?.stop()
+    elementObserver = null
+    generation++
     logger.log('DOM Observer stopped')
   }
 
+  const start = (scan) => {
+    // Share the live observer and its queued records, even during setup.
+    const root = document.documentElement
+    if (elementObserver && elementObserver.root !== root) stop()
+    const first = !elementObserver
+    elementObserver ??= createElementObserver(root, createHookTMLDelegate())
+
+    // A stale handle must neither stop a restart nor retain the old tracked elements.
+    const session = generation
+    const stopSession = () => {
+      if (session === generation) stop()
+    }
+
+    try {
+      refresh(elementObserver, true)
+      logger.log('DOM observation started')
+      scan?.()
+    } catch (error) {
+      if (first) stopSession()
+      throw error
+    }
+    return stopSession
+  }
+
   return { start, stop }
-} 
+}

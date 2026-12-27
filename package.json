@@ -1,6 +1,6 @@
 {
   "name": "hooktml",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "A reactive HTML component library with hooks-based lifecycle management",
   "main": "index.js",
   "type": "module",
