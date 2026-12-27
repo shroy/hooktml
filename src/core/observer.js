@@ -380,9 +380,13 @@ export const createObserver = () => {
   const start = (scan) => {
     // Share the live observer and its queued records, even during setup.
     const root = document.documentElement
-    if (elementObserver && elementObserver.root !== root) stop()
-    const first = !elementObserver
-    elementObserver ??= createElementObserver(root, createHookTMLDelegate())
+    const first = !elementObserver || elementObserver.root !== root
+    if (first) {
+      // A failed observe() must leave the live session and its queue intact.
+      const next = createElementObserver(root, createHookTMLDelegate())
+      if (elementObserver) stop()
+      elementObserver = next
+    }
 
     // A stale handle must neither stop a restart nor retain the old tracked elements.
     const session = generation

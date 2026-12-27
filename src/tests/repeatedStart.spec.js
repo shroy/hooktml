@@ -117,6 +117,32 @@ describe.each(['browser', 'Node'])('%s repeated start', entry => {
     expect(observe).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the live session and queued records when replacement observation fails', async () => {
+    runtime = await api.start()
+    const { items } = api.useChildren(root, 'demo', { signals: ['item'] })
+    const notify = vi.fn()
+    items.subscribe(notify)
+    const append = () => root.append(root.firstElementChild.cloneNode())
+
+    append()
+    const missingRoot = vi.spyOn(document, 'documentElement', 'get').mockReturnValueOnce(null)
+    const retry = (async () => api.start())()
+    missingRoot.mockRestore()
+    expect(observe.mock.lastCall[0]).toBeNull()
+    expect(observe.mock.results[1].type).toBe('throw')
+    await expect(retry).rejects.toBe(observe.mock.results[1].value)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(items.value).toHaveLength(2)
+
+    append()
+    await Promise.resolve()
+    expect(notify).toHaveBeenCalledTimes(2)
+    runtime.stop()
+    append()
+    await Promise.resolve()
+    expect(notify).toHaveBeenCalledTimes(2)
+  })
+
   it('switches observation if the document root was replaced', async () => {
     const original = document.documentElement
     const replacement = original.cloneNode(true)
