@@ -43,8 +43,8 @@ const processMutation = (state, mutation, pendingRemovals) => {
 
   // Clean up removed elements
   removedElements.forEach(element => {
-    // A synchronous scan can mount directives before the observer sees the insertion.
-    if (state.elements.has(element) || lifecycleManager.stateManager.hasDirectiveState(element)) {
+    // A synchronous scan can mount components or directives before the observer sees the insertion.
+    if (state.elements.has(element) || lifecycleManager.stateManager.hasState(element)) {
       state.delegate.removeElement(element)
       state.elements.delete(element)
     }
