@@ -77,9 +77,9 @@ export class StateManager {
     }
   }
 
-  hasDirectiveState(element) {
-    const state = this.stateRegistry.get(element)
-    return Boolean(state?.initializedDirectives.length || state?.failures)
+  // Entries exist for mounted components, initialized directives and failed directives.
+  hasState(element) {
+    return this.stateRegistry.has(element)
   }
 
   /** A failed setup can retry on a later scan or a new mount. */
