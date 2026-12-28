@@ -8,7 +8,7 @@ import {
   isEmptyArray,
   isNonEmptyArray
 } from '../utils/type-guards.js'
-import { getCurrentContext, queueEffect } from '../core/hookContext.js'
+import { getCurrentContext, queueEffect, runCleanup } from '../core/hookContext.js'
 import { logger } from '../utils/logger.js'
 
 // Keep the returned function outside the binding's scope so a saved disposer
@@ -55,11 +55,14 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
 
   // Maps event names to per-element wrapper functions (parallel to `elements`)
   const currentHandlers = new Map()
+  let rolledBack = false
 
   const removeEventListeners = () => {
     currentHandlers.forEach((wrappers, eventName) => {
       elements.forEach((element, index) => {
-        element.removeEventListener(eventName, wrappers[index])
+        // One broken target must not strand the rest of a failed setup.
+        if (rolledBack) runCleanup(() => element.removeEventListener(eventName, wrappers[index]))
+        else element.removeEventListener(eventName, wrappers[index])
       })
     })
     currentHandlers.clear()
@@ -88,7 +91,8 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
          * @param {Event} event
          */
         const handlerWithIndex = (event) => {
-          handler(event, index)
+          // A target that refused removal must still be inert.
+          if (!rolledBack) handler(event, index)
         }
 
         element.addEventListener(eventName, handlerWithIndex)
@@ -114,7 +118,10 @@ export const useEvents = (elementOrElements, eventMap, deps = []) => {
   if (context) {
     cleanups.add(dispose)
     context.eventDisposers ??= []
-    context.eventDisposers.push(dispose)
+    context.eventDisposers.push(() => {
+      rolledBack = true
+      dispose()
+    })
   }
   return dispose
 }

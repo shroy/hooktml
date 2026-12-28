@@ -168,6 +168,8 @@ export const withHookContext = (element, callback) => {
       return result
     },
     onError: (error) => {
+      // Roll back only this attempt. The element's cleanup set includes siblings.
+      context.eventDisposers?.forEach(runCleanup)
       logger.error('Error in withHookContext:', error)
       return null
     },
