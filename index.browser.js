@@ -21,11 +21,7 @@ import { signal } from './src/core/signal.js'
 import { computed } from './src/core/computed.js'
 import { logger } from './src/utils/logger.js'
 
-/**
- * Observer instance for DOM mutations
- * @type {Object}
- */
-let observer = null
+const observer = createObserver()
 
 /**
  * Starts the HookTML runtime (browser version - no auto-registration)
@@ -44,12 +40,7 @@ const start = (options) => {
     logger.log(`Using attribute prefix: "${attributePrefix}"`)
   }
 
-  // Create and start the observer
-  observer = createObserver()
-  observer.start()
-
-  // Finish startup without retrying failed observer setups.
-  scanDOM()
+  const stop = observer.start(scanDOM)
 
   // Log completion message
   logger.log('Initialization complete')
@@ -58,11 +49,7 @@ const start = (options) => {
   return {
     config: getConfig(),
     scan,
-    stop: () => {
-      observer?.stop()
-      // A stopped observer can no longer see its tracked elements leave the DOM.
-      observer = null
-    },
+    stop,
     components: getRegisteredComponentNames,
     hooks: getRegisteredHooks,
     chainableHooks: getRegisteredChainableHooks
