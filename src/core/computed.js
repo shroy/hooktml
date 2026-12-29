@@ -1,59 +1,19 @@
 import { tryCatch } from '../utils/try-catch.js'
 import { isSignal, isFunction, isUndefined } from '../utils/type-guards.js'
 
-/**
- * Singleton class for managing computed signal dependency tracking
- */
-class ComputedTracker {
-  /** @type {ComputedTracker | null} */
-  static instance = null
+/** @type {Function | null} */
+let currentTracker = null
 
-  constructor() {
-    /** @type {Function | null} */
-    this.currentTracker = null
-    /** @type {Set<object>} */
-    this.computingSignals = new Set()
-  }
-
-  /** @returns {ComputedTracker} */
-  static getInstance() {
-    if (!this.instance) {
-      this.instance = new ComputedTracker()
-    }
-    return this.instance
-  }
-
-  trackDependency(signalInstance) {
-    if (this.currentTracker && isFunction(this.currentTracker)) {
-      this.currentTracker(signalInstance)
-    }
-  }
-
-  startTracking(trackerFn) {
-    const previousTracker = this.currentTracker
-    this.currentTracker = trackerFn
-    return () => {
-      this.currentTracker = previousTracker
-    }
-  }
-
-  isComputing(signal) {
-    return this.computingSignals.has(signal)
-  }
-
-  markAsComputing(signal) {
-    this.computingSignals.add(signal)
-  }
-
-  markAsComplete(signal) {
-    this.computingSignals.delete(signal)
+const startTracking = (trackerFn) => {
+  const previousTracker = currentTracker
+  currentTracker = trackerFn
+  return () => {
+    currentTracker = previousTracker
   }
 }
 
-const tracker = ComputedTracker.getInstance()
-
 export const trackDependency = (signalInstance) => {
-  tracker.trackDependency(signalInstance)
+  currentTracker?.(signalInstance)
 }
 
 // Set up global tracking for signals to avoid circular imports
@@ -141,7 +101,7 @@ export const computed = (computeFn) => {
       
       // Track new dependencies
       const newDependencies = new Set()
-      const stopTracking = tracker.startTracking((dependency) => {
+      const stopTracking = startTracking((dependency) => {
         if (isSignal(dependency) && !newDependencies.has(dependency)) {
           newDependencies.add(dependency)
           

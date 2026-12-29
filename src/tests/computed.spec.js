@@ -64,6 +64,48 @@ describe('computed', () => {
     })
   })
 
+  it('restores outer tracking after a nested computation', async () => {
+    const source = signal(2)
+    const offset = signal(2)
+    const inner = computed(() => source.value * 2)
+    const outer = computed(() => inner.value + offset.value)
+    cleanup.push(() => outer.destroy(), () => inner.destroy())
+
+    expect(outer.value).toBe(6)
+    offset.value = 3
+    expect(outer.value).toBe(7)
+
+    source.value = 3
+    expect(outer.value).toBe(7)
+    await Promise.resolve()
+    expect(outer.value).toBe(9)
+  })
+
+  it('tracks only the active branch and resumes tracking after destroy and re-read', () => {
+    const useFirst = signal(true)
+    const first = signal(1)
+    const second = signal(2)
+    let runs = 0
+    const selected = computed(() => {
+      runs++
+      return useFirst.value ? first.value : second.value
+    })
+    cleanup.push(() => selected.destroy())
+
+    expect(selected.value).toBe(1)
+    useFirst.value = false
+    expect(selected.value).toBe(2)
+    first.value = 3
+    expect(selected.value).toBe(2)
+    expect(runs).toBe(2)
+
+    selected.destroy()
+    second.value = 4
+    expect(selected.value).toBe(4)
+    second.value = 5
+    expect(selected.value).toBe(5)
+  })
+
   it('should be read-only', () => {
     const baseSignal = signal(10)
     const doubled = computed(() => baseSignal.value * 2)
