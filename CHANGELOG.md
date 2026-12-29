@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Computed signals now restore dependency tracking after an error. Direct reads still throw the original error. Scheduled failures are logged without notifying subscribers, and a change to a tracked dependency retries the calculation ([#15](https://github.com/shroy/hooktml/issues/15)).
+- Computed signals now restore dependency tracking after an error. Direct reads still throw the original error. Scheduled failures are logged without notifying subscribers, and a change to a tracked dependency retries the subscribed calculation. An outer calculation that catches an error tracks the fallback it reads. It retries the failed inner read when one of its own dependencies changes ([#15](https://github.com/shroy/hooktml/issues/15)).
 
 ## [0.7.6] - 2026-12-27
 

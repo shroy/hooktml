@@ -52,6 +52,17 @@ class ComputedTracker {
 }
 
 const tracker = ComputedTracker.getInstance()
+const computedStates = new WeakMap()
+
+// Reading a cached parent can close a cycle without re-entering its getter.
+const dependsOn = (dependency, target) => {
+  const seen = new Set([dependency])
+  for (const current of seen) {
+    if (current === target) return true
+    computedStates.get(current)?.dependencies.forEach(next => seen.add(next))
+  }
+  return false
+}
 
 export const trackDependency = (signalInstance) => {
   tracker.trackDependency(signalInstance)
@@ -84,11 +95,13 @@ export const computed = (computeFn) => {
     hasValue: false,
     isStale: true,
     isComputing: false,
+    recovery: null,
     dependencies: new Set(),
     subscribers: new Set(),
     notificationScheduled: false
   }
 
+  let failed = false
   const unsubscribeFunctions = new Set()
 
   const cleanupDependencies = () => {
@@ -148,9 +161,22 @@ export const computed = (computeFn) => {
       
       // Track new dependencies
       const newDependencies = new Set()
-      let failed = false
+      const retrying = failed
+      failed = false
+      let recovery = null
       const stopTracking = tracker.startTracking((dependency) => {
         if (isSignal(dependency) && !newDependencies.has(dependency)) {
+          // Check both a retry reading a cached parent and a fallback reading
+          // the recovered computed later. Ordinary reads keep their timing.
+          const input = computedStates.get(dependency)
+          const retained = state.recovery?.has(dependency)
+          if (input && (retrying || input.recovery || retained)) {
+            if (!retained && dependsOn(dependency, computedSignal)) {
+              throw new Error('[HookTML] Circular dependency detected in computed signal')
+            }
+            recovery ??= new Set()
+            recovery.add(dependency)
+          }
           newDependencies.add(dependency)
           
           // Subscribe to dependency changes
@@ -166,18 +192,19 @@ export const computed = (computeFn) => {
       try {
         const result = computeFn()
         state.dependencies = newDependencies
+        state.recovery = recovery
         state.value = result
         state.hasValue = true
         state.isStale = false
         return result
       } catch (error) {
+        state.recovery = null
         failed = true
         throw error
       } finally {
         stopTracking()
         state.isComputing = false
-        // An outer computation that caught the error needs to see recovery too.
-        trackDependency(computedSignal)
+        if (!failed) trackDependency(computedSignal)
       }
     },
 
@@ -199,6 +226,8 @@ export const computed = (computeFn) => {
 
     destroy() {
       cleanupDependencies()
+      state.recovery = null
+      failed = false
       state.subscribers.clear()
       state.hasValue = false
       state.isStale = true
@@ -212,5 +241,6 @@ export const computed = (computeFn) => {
     }
   }
 
+  computedStates.set(computedSignal, state)
   return computedSignal
 } 

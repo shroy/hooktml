@@ -173,7 +173,7 @@ it('does not retry a persistent failure from writes during computation', async (
   expect(compute).toHaveBeenCalledTimes(2)
 })
 
-it('updates a nested fallback and switches back when the inner computation recovers', async () => {
+it('retries a failed inner read when the tracked fallback changes', async () => {
   const ready = signal(false)
   const fallback = signal(5)
   const inner = computed(() => {
@@ -195,12 +195,129 @@ it('updates a nested fallback and switches back when the inner computation recov
   expect(subscriber.mock.calls).toEqual([[6]])
 
   ready.value = true
-  await Promise.resolve()
-  await Promise.resolve()
-  expect(subscriber.mock.calls).toEqual([[6], [10]])
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(subscriber.mock.calls).toEqual([[6]])
   fallback.value = 7
   await Promise.resolve()
+  expect(subscriber.mock.calls).toEqual([[6], [10]])
+  fallback.value = 8
+  await Promise.resolve()
   expect(subscriber).toHaveBeenCalledTimes(2)
+})
+
+it.each([false, true])('does not subscribe a fallback to a failed read (direct subscriber: %s)', async (direct) => {
+  const ready = signal(false)
+  let attempts = 0
+  const inner = computed(() => {
+    // Drop the back edge if a regression would otherwise starve the event loop.
+    if (++attempts > 10) return 0
+    if (!ready.value) throw new Error('loading')
+    return outer.value
+  })
+  const outer = computed(() => {
+    try {
+      return inner.value
+    } catch {
+      return 7
+    }
+  })
+  const onOuter = vi.fn()
+  const onInner = vi.fn()
+  const unsubscribe = outer.subscribe(onOuter)
+  if (direct) inner.subscribe(onInner)
+  expect(outer.value).toBe(7)
+  ready.value = true
+  await Promise.resolve()
+  unsubscribe()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(attempts).toBe(direct ? 2 : 1)
+  expect(onInner.mock.calls).toEqual(direct ? [[7]] : [])
+  expect(onOuter).not.toHaveBeenCalled()
+})
+
+it('does not close the cycle when a fallback changes after a direct retry', async () => {
+  const ready = signal(0)
+  const fallback = signal(7)
+  let attempts = 0
+  const inner = computed(() => {
+    if (++attempts > 10) return 0
+    if (!ready.value) throw new Error('loading')
+    return outer.value
+  })
+  const outer = computed(() => {
+    try {
+      return inner.value
+    } catch {
+      return fallback.value
+    }
+  })
+  const subscriber = vi.fn()
+  inner.subscribe(subscriber)
+  expect(outer.value).toBe(7)
+  ready.value = 1
+  await Promise.resolve()
+  // A subsequent successful read preserves the relationship and still notifies.
+  ready.value = 2
+  await Promise.resolve()
+  expect(subscriber.mock.calls).toEqual([[7], [7]])
+
+  fallback.value = 8
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(attempts).toBe(4)
+  expect(subscriber.mock.calls).toEqual([[7], [7], [8]])
+})
+
+it('rejects a recovery that reads a cached dependent and can retry again', async () => {
+  const mode = signal('initial')
+  const error = new Error('loading')
+  let attempts = 0
+  const inner = computed(() => {
+    if (++attempts > 10) return 0
+    if (mode.value === 'loading') throw error
+    if (mode.value === 'cycle') return outer.value
+    return mode.value
+  })
+  const middle = computed(() => inner.value)
+  const outer = computed(() => middle.value)
+  const subscriber = vi.fn()
+  outer.subscribe(subscriber)
+  expect(outer.value).toBe('initial')
+  mode.value = 'loading'
+  await Promise.resolve()
+  expectLoggedError('Error recomputing signal:', error)
+
+  mode.value = 'cycle'
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(attempts).toBe(3)
+  expectLoggedError('Error recomputing signal:', new Error('[HookTML] Circular dependency detected in computed signal'))
+  expect(subscriber).not.toHaveBeenCalled()
+
+  mode.value = 'ready'
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(subscriber.mock.calls).toEqual([['ready']])
+})
+
+it.each([false, true])('preserves branch switch timing (earlier unrelated failure: %s)', async (failFirst) => {
+  const flip = signal(false)
+  const delayed = computed(() => flip.value)
+  const left = computed(() => {
+    if (failFirst) throw new Error('not ready')
+    return flip.value ? right.value : 1
+  })
+  const right = computed(() => delayed.value ? 2 : left.value)
+  if (failFirst) {
+    expect(() => left.value).toThrow('not ready')
+    failFirst = false
+  }
+  const calls = []
+  left.subscribe(value => calls.push(['left', value]))
+  right.subscribe(value => calls.push(['right', value]))
+  expect(left.value).toBe(1)
+  expect(right.value).toBe(1)
+
+  flip.value = true
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(calls).toEqual([['left', 1], ['right', 2], ['left', 2]])
 })
 
 it('keeps subscriber failures separate and continues dispatching', async () => {
