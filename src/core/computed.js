@@ -159,12 +159,13 @@ export const computed = (computeFn) => {
         }
       })
 
-      // Compute the value
-      const result = computeFn()
-      
-      // Clean up tracking
-      stopTracking()
-      state.isComputing = false
+      let result
+      try {
+        result = computeFn()
+      } finally {
+        stopTracking()
+        state.isComputing = false
+      }
 
       // Update state
       state.dependencies = newDependencies
