@@ -52,17 +52,6 @@ class ComputedTracker {
 }
 
 const tracker = ComputedTracker.getInstance()
-const computedStates = new WeakMap()
-
-// Reading a cached parent can close a cycle without re-entering its getter.
-const dependsOn = (dependency, target) => {
-  const seen = new Set([dependency])
-  for (const current of seen) {
-    if (current === target) return true
-    computedStates.get(current)?.dependencies.forEach(next => seen.add(next))
-  }
-  return false
-}
 
 export const trackDependency = (signalInstance) => {
   tracker.trackDependency(signalInstance)
@@ -95,13 +84,12 @@ export const computed = (computeFn) => {
     hasValue: false,
     isStale: true,
     isComputing: false,
-    recovery: null,
     dependencies: new Set(),
     subscribers: new Set(),
     notificationScheduled: false
   }
 
-  let failed = false
+  let skipNotification = false
   const unsubscribeFunctions = new Set()
 
   const cleanupDependencies = () => {
@@ -118,7 +106,8 @@ export const computed = (computeFn) => {
     queueMicrotask(() => {
       state.notificationScheduled = false
       
-      if (state.subscribers.size > 0) {
+      // A direct read may have failed since this task was queued.
+      if (!skipNotification && state.subscribers.size > 0) {
         let newValue
         try {
           newValue = computedSignal.value
@@ -161,51 +150,46 @@ export const computed = (computeFn) => {
       
       // Track new dependencies
       const newDependencies = new Set()
-      const retrying = failed
-      failed = false
-      let recovery = null
       const stopTracking = tracker.startTracking((dependency) => {
         if (isSignal(dependency) && !newDependencies.has(dependency)) {
-          // Check both a retry reading a cached parent and a fallback reading
-          // the recovered computed later. Ordinary reads keep their timing.
-          const input = computedStates.get(dependency)
-          const retained = state.recovery?.has(dependency)
-          if (input && (retrying || input.recovery || retained)) {
-            if (!retained && dependsOn(dependency, computedSignal)) {
-              throw new Error('[HookTML] Circular dependency detected in computed signal')
-            }
-            recovery ??= new Set()
-            recovery.add(dependency)
-          }
           newDependencies.add(dependency)
           
           // Subscribe to dependency changes
           const unsubscribe = dependency.subscribe(() => {
-            // A failed attempt stays stale but can retry on the next change.
-            if (!state.isStale || failed) scheduleNotification()
+            const wasStale = state.isStale
             state.isStale = true
+
+            // Only schedule notification if we weren't already stale
+            if (!wasStale && state.hasValue) {
+              scheduleNotification()
+            }
           })
           unsubscribeFunctions.add(unsubscribe)
         }
       })
 
+      // Only a successful read can re-enable queued notifications.
+      let result
+      skipNotification = true
       try {
-        const result = computeFn()
-        state.dependencies = newDependencies
-        state.recovery = recovery
-        state.value = result
-        state.hasValue = true
-        state.isStale = false
-        return result
-      } catch (error) {
-        state.recovery = null
-        failed = true
-        throw error
+        result = computeFn()
       } finally {
         stopTracking()
         state.isComputing = false
-        if (!failed) trackDependency(computedSignal)
       }
+
+      skipNotification = false
+
+      // Update state
+      state.dependencies = newDependencies
+      state.value = result
+      state.hasValue = true
+      state.isStale = false
+
+      // Track this computed as a dependency for other computeds
+      trackDependency(computedSignal)
+
+      return result
     },
 
     set value(newValue) {
@@ -226,8 +210,6 @@ export const computed = (computeFn) => {
 
     destroy() {
       cleanupDependencies()
-      state.recovery = null
-      failed = false
       state.subscribers.clear()
       state.hasValue = false
       state.isStale = true
@@ -241,6 +223,5 @@ export const computed = (computeFn) => {
     }
   }
 
-  computedStates.set(computedSignal, state)
   return computedSignal
 } 

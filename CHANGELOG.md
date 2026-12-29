@@ -5,11 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.7] - 2026-12-28
+## [0.7.7] - 2026-12-29
 
 ### Fixed
 
-- Computed signals now restore dependency tracking after an error. Direct reads still throw the original error. Scheduled failures are logged without notifying subscribers, and a change to a tracked dependency retries the subscribed calculation. An outer calculation that catches an error tracks the fallback it reads. It retries the failed inner read when one of its own dependencies changes ([#15](https://github.com/shroy/hooktml/issues/15)).
+- Computed signals restore dependency tracking after an error. Direct reads rethrow the original error. Scheduled failures are logged without notifying subscribers or raising an uncaught exception in the host. After a failure, read `.value` again to retry. A successful read restores normal notifications on subsequent changes ([#15](https://github.com/shroy/hooktml/issues/15)).
+- The existing recursion check still applies. Dynamic dependencies that form a cycle through cached values can still cause a notification loop.
 
 ## [0.7.6] - 2026-12-27
 

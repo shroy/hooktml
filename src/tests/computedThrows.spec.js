@@ -75,13 +75,14 @@ it('detects a real cycle and recovers when the cycle is broken', () => {
   expect(b.value).toBe(2)
 })
 
-it('reports a queued failure and publishes only the next successful batch', async () => {
+it('logs a scheduled failure once and resumes batching after a successful read', async () => {
   const error = new Error('negative')
   const source = signal(1)
-  const value = computed(() => {
+  const compute = vi.fn(() => {
     if (source.value < 0) throw error
     return source.value * 2
   })
+  const value = computed(compute)
   const subscriber = vi.fn()
   value.subscribe(subscriber)
   expect(value.value).toBe(2)
@@ -92,33 +93,22 @@ it('reports a queued failure and publishes only the next successful batch', asyn
   expect(subscriber).not.toHaveBeenCalled()
 
   source.value = 2
+  await Promise.resolve()
+  expect(compute).toHaveBeenCalledTimes(2)
+  expect(subscriber).not.toHaveBeenCalled()
+  expect(value.value).toBe(4)
+
+  source.value = 2
+  await Promise.resolve()
+  expect(subscriber).not.toHaveBeenCalled()
   source.value = 3
+  source.value = 4
   expect(subscriber).not.toHaveBeenCalled()
   await Promise.resolve()
-  expect(subscriber.mock.calls).toEqual([[6]])
+  expect(subscriber.mock.calls).toEqual([[8]])
 })
 
-it('retries a failed first read only on a changed dependency while subscribed', async () => {
-  const source = signal(0)
-  const compute = vi.fn(() => {
-    if (!source.value) throw new Error('not ready')
-    return source.value
-  })
-  const value = computed(compute)
-  const subscriber = vi.fn()
-  value.subscribe(subscriber)
-  expect(compute).not.toHaveBeenCalled()
-  expect(() => value.value).toThrow('not ready')
-
-  source.value = 0
-  await Promise.resolve()
-  expect(compute).toHaveBeenCalledTimes(1)
-  source.value = 1
-  await Promise.resolve()
-  expect(subscriber.mock.calls).toEqual([[1]])
-})
-
-it('replaces failed dependencies after recovery and cancels dispatch on unsubscribe', async () => {
+it('stays lazy after a failed first read and replaces its dependencies on retry', async () => {
   const ready = signal(false)
   const fallback = signal('loading')
   const source = signal(1)
@@ -129,48 +119,42 @@ it('replaces failed dependencies after recovery and cancels dispatch on unsubscr
   const value = computed(compute)
   const subscriber = vi.fn()
   const unsubscribe = value.subscribe(subscriber)
+  expect(compute).not.toHaveBeenCalled()
   expect(() => value.value).toThrow('loading')
 
   ready.value = true
   await Promise.resolve()
+  expect(compute).toHaveBeenCalledTimes(1)
+  expect(value.value).toBe(1)
   fallback.value = 'unused'
   await Promise.resolve()
   expect(compute).toHaveBeenCalledTimes(2)
-  expect(subscriber.mock.calls).toEqual([[1]])
+  expect(subscriber).not.toHaveBeenCalled()
 
   source.value = 2
+  await Promise.resolve()
+  expect(subscriber.mock.calls).toEqual([[2]])
+  source.value = 3
   unsubscribe()
   await Promise.resolve()
-  expect(compute).toHaveBeenCalledTimes(2)
-  expect(value.value).toBe(2)
+  expect(compute).toHaveBeenCalledTimes(3)
+  expect(value.value).toBe(3)
 })
 
-it('does not retry a persistent failure from writes during computation', async () => {
-  const error = new Error('failed')
+it('does not keep retrying when a failing computation writes to its source', async () => {
   const source = signal(0)
   const compute = vi.fn(() => {
-    // Bound writes so even a broken scheduler cannot loop forever in this test.
     if (source.value < 5) source.value++
-    throw error
+    throw new Error('failed')
   })
   const value = computed(compute)
   const subscriber = vi.fn()
-  const unsubscribe = value.subscribe(subscriber)
+  value.subscribe(subscriber)
   expect(() => value.value).toThrow('failed')
-  await Promise.resolve()
-  expect(compute).toHaveBeenCalledTimes(1)
-
   source.value = 2
-  await Promise.resolve()
-  await Promise.resolve()
-  expectLoggedError('Error recomputing signal:', error)
-  expect(compute).toHaveBeenCalledTimes(2)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(compute).toHaveBeenCalledTimes(1)
   expect(subscriber).not.toHaveBeenCalled()
-
-  unsubscribe()
-  source.value = 4
-  await Promise.resolve()
-  expect(compute).toHaveBeenCalledTimes(2)
 })
 
 it('retries a failed inner read when the tracked fallback changes', async () => {
@@ -230,85 +214,74 @@ it.each([false, true])('does not subscribe a fallback to a failed read (direct s
   await Promise.resolve()
   unsubscribe()
   await new Promise(resolve => setTimeout(resolve, 0))
-  expect(attempts).toBe(direct ? 2 : 1)
-  expect(onInner.mock.calls).toEqual(direct ? [[7]] : [])
+  expect(attempts).toBe(1)
+  expect(onInner).not.toHaveBeenCalled()
   expect(onOuter).not.toHaveBeenCalled()
+
+  expect(inner.value).toBe(7)
+  expect(attempts).toBe(2)
 })
 
-it('does not close the cycle when a fallback changes after a direct retry', async () => {
-  const ready = signal(0)
-  const fallback = signal(7)
-  let attempts = 0
-  const inner = computed(() => {
-    if (++attempts > 10) return 0
-    if (!ready.value) throw new Error('loading')
-    return outer.value
-  })
-  const outer = computed(() => {
-    try {
-      return inner.value
-    } catch {
-      return fallback.value
-    }
-  })
-  const subscriber = vi.fn()
-  inner.subscribe(subscriber)
-  expect(outer.value).toBe(7)
-  ready.value = 1
-  await Promise.resolve()
-  // A subsequent successful read preserves the relationship and still notifies.
-  ready.value = 2
-  await Promise.resolve()
-  expect(subscriber.mock.calls).toEqual([[7], [7]])
-
-  fallback.value = 8
-  await new Promise(resolve => setTimeout(resolve, 0))
-  expect(attempts).toBe(4)
-  expect(subscriber.mock.calls).toEqual([[7], [7], [8]])
-})
-
-it('rejects a recovery that reads a cached dependent and can retry again', async () => {
+it('skips work queued before a failed direct read, even if the input changes', async () => {
   const mode = signal('initial')
-  const error = new Error('loading')
   let attempts = 0
   const inner = computed(() => {
+    // Bound a regression that would repeatedly read the cached outer value.
     if (++attempts > 10) return 0
-    if (mode.value === 'loading') throw error
+    if (mode.value === 'loading') throw new Error('loading')
     if (mode.value === 'cycle') return outer.value
     return mode.value
   })
-  const middle = computed(() => inner.value)
-  const outer = computed(() => middle.value)
+  const outer = computed(() => inner.value)
   const subscriber = vi.fn()
   outer.subscribe(subscriber)
   expect(outer.value).toBe('initial')
-  mode.value = 'loading'
-  await Promise.resolve()
-  expectLoggedError('Error recomputing signal:', error)
 
+  mode.value = 'loading'
+  expect(() => inner.value).toThrow('loading')
   mode.value = 'cycle'
   await new Promise(resolve => setTimeout(resolve, 0))
-  expect(attempts).toBe(3)
-  expectLoggedError('Error recomputing signal:', new Error('[HookTML] Circular dependency detected in computed signal'))
+  expect(attempts).toBe(2)
   expect(subscriber).not.toHaveBeenCalled()
 
   mode.value = 'ready'
+  expect(inner.value).toBe('ready')
+  mode.value = 'updated'
   await new Promise(resolve => setTimeout(resolve, 0))
-  expect(subscriber.mock.calls).toEqual([['ready']])
+  expect(subscriber.mock.calls).toEqual([['updated']])
 })
 
-it.each([false, true])('preserves branch switch timing (earlier unrelated failure: %s)', async (failFirst) => {
+it('preserves queued delivery after a successful read and equal computed results', async () => {
+  const source = signal(1)
+  const value = computed(() => source.value % 2)
+  const subscriber = vi.fn()
+  value.subscribe(subscriber)
+  expect(value.value).toBe(1)
+  source.value = 2
+  expect(value.value).toBe(0)
+  await Promise.resolve()
+  source.value = 4
+  await Promise.resolve()
+  expect(subscriber.mock.calls).toEqual([[0], [0]])
+})
+
+it.each(['neither', 'left', 'right'])('preserves branch switch timing when %s fails first', async (side) => {
   const flip = signal(false)
   const delayed = computed(() => flip.value)
+  let first = true
   const left = computed(() => {
-    if (failFirst) throw new Error('not ready')
+    if (first && side === 'left') throw new Error('not ready')
     return flip.value ? right.value : 1
   })
-  const right = computed(() => delayed.value ? 2 : left.value)
-  if (failFirst) {
-    expect(() => left.value).toThrow('not ready')
-    failFirst = false
+  const right = computed(() => {
+    if (first && side === 'right') throw new Error('not ready')
+    return delayed.value ? 2 : left.value
+  })
+  if (side !== 'neither') {
+    const failing = side === 'left' ? left : right
+    expect(() => failing.value).toThrow('not ready')
   }
+  first = false
   const calls = []
   left.subscribe(value => calls.push(['left', value]))
   right.subscribe(value => calls.push(['right', value]))
