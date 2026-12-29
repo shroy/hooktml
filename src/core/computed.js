@@ -1,3 +1,4 @@
+import { logger } from '../utils/logger.js'
 import { tryCatch } from '../utils/try-catch.js'
 import { isSignal, isFunction, isUndefined } from '../utils/type-guards.js'
 
@@ -105,13 +106,19 @@ export const computed = (computeFn) => {
       state.notificationScheduled = false
       
       if (state.subscribers.size > 0) {
-        // Recompute value and notify subscribers
-        const newValue = computedSignal.value
+        let newValue
+        try {
+          newValue = computedSignal.value
+        } catch (error) {
+          logger.error('Error recomputing signal:', error)
+          return
+        }
+
         state.subscribers.forEach(callback => {
           tryCatch({
             fn: () => callback(newValue),
             onError: (error) => {
-              console.error('[HookTML] Error in computed subscriber:', error)
+              logger.error('Error in computed subscriber:', error)
             }
           })
         })
@@ -141,42 +148,37 @@ export const computed = (computeFn) => {
       
       // Track new dependencies
       const newDependencies = new Set()
+      let failed = false
       const stopTracking = tracker.startTracking((dependency) => {
         if (isSignal(dependency) && !newDependencies.has(dependency)) {
           newDependencies.add(dependency)
           
           // Subscribe to dependency changes
           const unsubscribe = dependency.subscribe(() => {
-            const wasStale = state.isStale
+            // A failed attempt stays stale but can retry on the next change.
+            if (!state.isStale || failed) scheduleNotification()
             state.isStale = true
-            
-            // Only schedule notification if we weren't already stale
-            if (!wasStale && state.hasValue) {
-              scheduleNotification()
-            }
           })
           unsubscribeFunctions.add(unsubscribe)
         }
       })
 
-      let result
       try {
-        result = computeFn()
+        const result = computeFn()
+        state.dependencies = newDependencies
+        state.value = result
+        state.hasValue = true
+        state.isStale = false
+        return result
+      } catch (error) {
+        failed = true
+        throw error
       } finally {
         stopTracking()
         state.isComputing = false
+        // An outer computation that caught the error needs to see recovery too.
+        trackDependency(computedSignal)
       }
-
-      // Update state
-      state.dependencies = newDependencies
-      state.value = result
-      state.hasValue = true
-      state.isStale = false
-
-      // Track this computed as a dependency for other computeds
-      trackDependency(computedSignal)
-
-      return result
     },
 
     set value(newValue) {
