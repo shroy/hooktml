@@ -1,59 +1,20 @@
+import { logger } from '../utils/logger.js'
 import { tryCatch } from '../utils/try-catch.js'
 import { isSignal, isFunction, isUndefined } from '../utils/type-guards.js'
 
-/**
- * Singleton class for managing computed signal dependency tracking
- */
-class ComputedTracker {
-  /** @type {ComputedTracker | null} */
-  static instance = null
+/** @type {Function | null} */
+let currentTracker = null
 
-  constructor() {
-    /** @type {Function | null} */
-    this.currentTracker = null
-    /** @type {Set<object>} */
-    this.computingSignals = new Set()
-  }
-
-  /** @returns {ComputedTracker} */
-  static getInstance() {
-    if (!this.instance) {
-      this.instance = new ComputedTracker()
-    }
-    return this.instance
-  }
-
-  trackDependency(signalInstance) {
-    if (this.currentTracker && isFunction(this.currentTracker)) {
-      this.currentTracker(signalInstance)
-    }
-  }
-
-  startTracking(trackerFn) {
-    const previousTracker = this.currentTracker
-    this.currentTracker = trackerFn
-    return () => {
-      this.currentTracker = previousTracker
-    }
-  }
-
-  isComputing(signal) {
-    return this.computingSignals.has(signal)
-  }
-
-  markAsComputing(signal) {
-    this.computingSignals.add(signal)
-  }
-
-  markAsComplete(signal) {
-    this.computingSignals.delete(signal)
+const startTracking = (trackerFn) => {
+  const previousTracker = currentTracker
+  currentTracker = trackerFn
+  return () => {
+    currentTracker = previousTracker
   }
 }
 
-const tracker = ComputedTracker.getInstance()
-
 export const trackDependency = (signalInstance) => {
-  tracker.trackDependency(signalInstance)
+  currentTracker?.(signalInstance)
 }
 
 // Set up global tracking for signals to avoid circular imports
@@ -88,6 +49,7 @@ export const computed = (computeFn) => {
     notificationScheduled: false
   }
 
+  let skipNotification = false
   const unsubscribeFunctions = new Set()
 
   const cleanupDependencies = () => {
@@ -104,14 +66,21 @@ export const computed = (computeFn) => {
     queueMicrotask(() => {
       state.notificationScheduled = false
       
-      if (state.subscribers.size > 0) {
-        // Recompute value and notify subscribers
-        const newValue = computedSignal.value
+      // A direct read may have failed since this task was queued.
+      if (!skipNotification && state.subscribers.size > 0) {
+        let newValue
+        try {
+          newValue = computedSignal.value
+        } catch (error) {
+          logger.error('Error recomputing signal:', error)
+          return
+        }
+
         state.subscribers.forEach(callback => {
           tryCatch({
             fn: () => callback(newValue),
             onError: (error) => {
-              console.error('[HookTML] Error in computed subscriber:', error)
+              logger.error('Error in computed subscriber:', error)
             }
           })
         })
@@ -141,7 +110,7 @@ export const computed = (computeFn) => {
       
       // Track new dependencies
       const newDependencies = new Set()
-      const stopTracking = tracker.startTracking((dependency) => {
+      const stopTracking = startTracking((dependency) => {
         if (isSignal(dependency) && !newDependencies.has(dependency)) {
           newDependencies.add(dependency)
           
@@ -149,7 +118,7 @@ export const computed = (computeFn) => {
           const unsubscribe = dependency.subscribe(() => {
             const wasStale = state.isStale
             state.isStale = true
-            
+
             // Only schedule notification if we weren't already stale
             if (!wasStale && state.hasValue) {
               scheduleNotification()
@@ -159,12 +128,17 @@ export const computed = (computeFn) => {
         }
       })
 
-      // Compute the value
-      const result = computeFn()
-      
-      // Clean up tracking
-      stopTracking()
-      state.isComputing = false
+      // Only a successful read can re-enable queued notifications.
+      let result
+      skipNotification = true
+      try {
+        result = computeFn()
+      } finally {
+        stopTracking()
+        state.isComputing = false
+      }
+
+      skipNotification = false
 
       // Update state
       state.dependencies = newDependencies
